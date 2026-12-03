@@ -59,3 +59,44 @@ The Lattice ECP5/5G datasheet FPGA-DS-02012-3.4, Tables 2.6/3.20/3.22, documents
 ## Verification boundary
 
 [Residue8.lean](Residue8.lean) checks the local subtraction and borrow equation, prefix composition, same-key pair semantics, ordered forwarding over an arbitrary list, and independence from the raw value during a covered collision. The physical schedule above is the refinement argument linking those lemmas to RTL; the Verilog netlist itself is not the subject of a Lean theorem. See the [FPGA reproduction and results](../fpga/README.md) for simulation and post-route evidence.
+
+## Closed cost model
+
+At a quiescent boundary, no implementation can use fewer than `K*W` bits
+of total persistent state information under arbitrary initialization and
+W-bit requests, without an external oracle. If two distinct initial banks
+share a physical encoding, pick a key on which their balances differ and
+request the larger balance. Exactly one of the two requests succeeds.
+The identical physical encoding cannot distinguish them. [The Lean
+lemma](Residue8.lean) proves the injectivity argument without assuming
+where or how the representation stores the bits.
+
+For K=8192 and W=64 this is 524,288 bits. Charge BRAM, distributed RAM,
+registers, queues, tags and any other persistent state to the same
+budget. With storage entirely in 18,432-bit blocks, this gives 29 as a
+capacity lower bound, not a complete minimum for a given port, packing,
+timing or feedback constraint. Unencoded binary rows attain the information
+bound; the comparison does not claim that format attains the circuit and
+timing objectives simultaneously.
+
+A candidate must report a complete I/O-equivalent implementation, with
+the same key/amount widths, initialization contract, one read and one
+write per edge at most, II=1, L=7, and no fallback. Include preprocessing,
+pending writes, encoded/decoded views, forwarding, address/bank selection,
+and all other clocked and combinational logic. Include LUT RAM, hard
+muxes, native carry, RAM, and any extra registers or duplicated controls
+as their own resources. Moving a function to another stage or to a hard
+primitive changes the ledger; it does not make the work disappear. A
+fixed-stage lower bound is not added to another lower bound if the same
+logic may satisfy both.
+
+For this device, compare fixed tool revisions and common seeds, clock
+constraint and interface. Report both the measured feedback arc and the
+maximum across *all* setup paths on each route. If shortening a feedback
+segment creates an equally long or longer path elsewhere, it does not
+improve the clock. Under an explicit 4 ns limit, all paths must meet the
+limit simultaneously, without relying on excluded startup or draining work.
+Do not infer nanoseconds from abstract LUT depth. A circuit-wide claim of
+LUT optimality additionally needs a specified primitive library and an
+area lower bound or a verifiable exhaustive certificate for that model;
+the current local bounds and measured implementation do not supply one.

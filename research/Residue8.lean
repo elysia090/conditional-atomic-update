@@ -54,6 +54,31 @@ theorem prefix_compose (high low : Transfer) (c : Bool) :
 def update (s x : Nat) : Bool × Nat :=
   if x ≤ s then (true, s - x) else (false, s)
 
+theorem balance_identifiable (s t : Nat)
+    (h : ∀ x, (update s x).1 = (update t x).1) : s = t := by
+  have le1 : s ≤ t := by
+    by_cases hn : s ≤ t
+    · exact hn
+    · have bad := h s
+      simp [update, hn] at bad
+  have le2 : t ≤ s := by
+    by_cases hn : t ≤ s
+    · exact hn
+    · have bad := h t
+      simp [update, hn] at bad
+  exact Nat.le_antisymm le1 le2
+
+-- A representation cannot discard logical state by relocating storage to
+-- a different stage: the entire physical encoding must be injective.
+theorem initial_encoding_injective {K R : Type} (encode : (K → Nat) → R)
+    (answer : R → K → Nat → Bool)
+    (exactness : ∀ m k x, answer (encode m) k x = (update (m k) x).1)
+    {m n : K → Nat} (e : encode m = encode n) : m = n := by
+  funext k
+  apply balance_identifiable
+  intro x
+  rw [← exactness m, ← exactness n, e]
+
 def pair (s x y : Nat) : Bool × Bool × Nat :=
   if x + y ≤ s then (true, true, s - (x + y))
   else if x ≤ s then (true, false, s - x)
