@@ -2,7 +2,7 @@
 
 // End-to-end cycle/oracle test, with a second deliberately hostile RAM model.
 // SUPPRESS=0 is a simulation-only control, not a physical EBR configuration.
-module tb_l3_read_valid;
+module tb_conditional_update_l2;
   parameter integer W=64,A=13,STEPS=20000;
   localparam integer N=1<<A, M=STEPS+1024;
   reg clk=0, reset=1, slot_valid=0;
@@ -10,10 +10,10 @@ module tb_l3_read_valid;
   reg [A-1:0] slot_key=0;
   reg [W-1:0] slot_amount=0;
   wire rv_safe, r_safe, rv_poison, r_poison;
-  ca_optional_debit_ccu_l3_read_valid #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(1)) safe_dut(
+  ca_conditional_update_l2 #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(1)) safe_dut(
     clk,reset,slot_valid,slot_key,slot_amount,rv_safe,r_safe
   );
-  ca_optional_debit_ccu_l3_read_valid #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(0)) poison_dut(
+  ca_conditional_update_l2 #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(0)) poison_dut(
     clk,reset,slot_valid,slot_key,slot_amount,rv_poison,r_poison
   );
 
@@ -23,7 +23,7 @@ module tb_l3_read_valid;
   bit expected_valid[0:M-1], expected_ok[0:M-1], expected_write[0:M-1], expected_zero[0:M-1];
   integer i=0, n_valid=0, n_accept=0, n_reject=0, n_write=0, n_collision=0;
   integer n_adj_dirty=0, n_adj_reject=0, n_zero=0;
-  integer n_read=0, n_zero_read=0, n_zero_write=0;
+  integer n_zero_snapshot=0; integer n_read=0, n_zero_read=0, n_zero_write=0;
   reg [63:0] rng=64'h8eeb4266522ea962;
 
   function automatic [63:0] next_rng(input [63:0] v);
@@ -34,7 +34,7 @@ module tb_l3_read_valid;
   endfunction
 
   task automatic cycle(input bit v, input [A-1:0] k, input [W-1:0] x);
-    bit write_en, collision, read_en, want_valid, want_ok;
+    bit write_en, collision, snap_zero, read_en, want_valid, want_ok;
     reg [W-1:0] before_row;
     begin
       @(negedge clk);
@@ -58,35 +58,37 @@ module tb_l3_read_valid;
 
       // These monitors run before the NBA updates on the read/write edge.
       @(posedge clk);
-      write_en=i>=4&&expected_write[i-4];
+      write_en=i>=3&&expected_write[i-3];
       if (safe_dut.physical_wr!==write_en||poison_dut.physical_wr!==write_en)
         $fatal(1,"i=%0d wrong write enable expected=%b got=%b/%b",
                i,write_en,safe_dut.physical_wr,poison_dut.physical_wr);
       collision=0;
       if (write_en) begin
         n_write=n_write+1;
-        if (expected_zero[i-4]) n_zero_write=n_zero_write+1;
-        if (safe_dut.tx_key!==expected_key[i-4]||poison_dut.tx_key!==expected_key[i-4]
-            ||safe_dut.tx_data!==expected_data[i-4]||poison_dut.tx_data!==expected_data[i-4])
-          $fatal(1,"i=%0d wrong physical write expected=%0h:%0h",i,expected_key[i-4],expected_data[i-4]);
-        collision=v&&k==expected_key[i-4];
+        if (expected_zero[i-3]) n_zero_write=n_zero_write+1;
+        if (safe_dut.tx_key!==expected_key[i-3]||poison_dut.tx_key!==expected_key[i-3]
+            ||safe_dut.tx_data!==~expected_data[i-3]||poison_dut.tx_data!==~expected_data[i-3])
+          $fatal(1,"i=%0d wrong physical write expected=%0h:%0h",i,expected_key[i-3],~expected_data[i-3]);
+        collision=v&&k==expected_key[i-3];
       end
+      snap_zero=i>=3 && expected_ok[i-3] && expected_zero[i-3] && k==expected_key[i-3];
+      if(v&&snap_zero)n_zero_snapshot=n_zero_snapshot+1;
       read_en=v;
-      if (read_en&&!collision) begin
+      if (read_en&&!collision&&!snap_zero) begin
         n_read=n_read+1;
         if (x==0) n_zero_read=n_zero_read+1;
       end
-      if (safe_dut.physical_rd!==(read_en&&!collision)||poison_dut.physical_rd!==read_en)
+      if (safe_dut.physical_rd!==(read_en&&!collision&&!snap_zero)||poison_dut.physical_rd!==read_en)
         $fatal(1,"i=%0d wrong read enables (expected read %b, collision %b)",i,read_en,collision);
       if (read_en&&(safe_dut.rd_key!==k||poison_dut.rd_key!==k))
         $fatal(1,"i=%0d wrong read key",i);
       if (collision) n_collision=n_collision+1;
 
       #1;  // Result and sampled row after the NBA updates of this same edge.
-      if (collision&&poison_dut.state_bank.sampled!=={W{1'bx}})
+      if (collision&&poison_dut.sample(k)!=={W{1'bx}})
         $fatal(1,"i=%0d the deliberately hostile read did not poison sampled",i);
-      want_valid=i>=3&&expected_valid[i-3];
-      want_ok=want_valid&&expected_ok[i-3];
+      want_valid=i>=2&&expected_valid[i-2];
+      want_ok=want_valid&&expected_ok[i-2];
       if (rv_safe!==want_valid||rv_poison!==want_valid||r_safe!==want_ok||r_poison!==want_ok)
         $fatal(1,"i=%0d misaligned or wrong result expected=%b:%b got=%b:%b / %b:%b",
                i,want_valid,want_ok,rv_safe,r_safe,rv_poison,r_poison);
@@ -105,8 +107,8 @@ module tb_l3_read_valid;
     oracle[0]='0; oracle[1]='1; oracle[2]='1; oracle[3]='0; oracle[4]='1;
     oracle[5]=W'(2); oracle[6]='1; oracle[7]=W'(1)<<(W-1);
     for (integer j=0;j<N;j=j+1) begin
-      safe_dut.state_bank.bank[j]=oracle[j];
-      poison_dut.state_bank.bank[j]=oracle[j];
+      safe_dut.poke(j,~oracle[j]);
+      poison_dut.poke(j,~oracle[j]);
     end
     repeat (2) @(posedge clk);
     #1 reset=0;
@@ -114,7 +116,7 @@ module tb_l3_read_valid;
     cycle(1,0,'0); cycle(1,0,W'(1)); cycle(1,1,'1); cycle(1,1,W'(1));
     cycle(1,1,'0); cycle(1,0,'1); cycle(1,7,oracle[7]-1'b1);
     cycle(1,7,W'(2)); cycle(1,7,W'(1)); cycle(1,7,W'(1));
-    // Read/write same-address overlap precisely four clocks after admission.
+    // Read/write same-address overlap precisely three clocks after admission.
     for (integer j=0;j<12;j=j+1) begin
       cycle(1,4,W'(1)); cycle(1,3,'0); cycle(0,4,'1); cycle(1,0,'1);
     end
@@ -152,15 +154,18 @@ module tb_l3_read_valid;
     end
     repeat (9) cycle(0,'0,'0);
     for (integer j=0;j<N;j=j+1) begin
-      if (safe_dut.state_bank.bank[j]!==oracle[j]||poison_dut.state_bank.bank[j]!==oracle[j])
+      if (safe_dut.peek(j)!==~oracle[j]||poison_dut.peek(j)!==~oracle[j])
         $fatal(1,"drained state mismatch key=%0d expected=%0h",j,oracle[j]);
     end
     if (!(n_collision>=12&&n_adj_dirty>0&&n_adj_reject>0&&n_zero>0&&n_accept>0&&n_reject>0&&n_write>0))
       $fatal(1,"incomplete directed/random coverage");
     if (n_zero_read==0||n_zero_write!=0)
       $fatal(1,"incomplete zero activity check");
+    if(n_zero_snapshot==0)$fatal(1,"missing zero snapshot cases");
+    $display("Independent age-three accepted-zero key matches avoiding reads=%0d",n_zero_snapshot);
     $display("PASS W=%0d A=%0d slots=%0d valid=%0d accept=%0d reject=%0d reads=%0d writes=%0d collisions=%0d adj_dirty=%0d adj_reject=%0d zero=%0d zero_reads=%0d zero_writes=%0d rows=%0d",
              W,A,i,n_valid,n_accept,n_reject,n_read,n_write,n_collision,n_adj_dirty,n_adj_reject,n_zero,n_zero_read,n_zero_write,N);
     $finish;
   end
 endmodule
+

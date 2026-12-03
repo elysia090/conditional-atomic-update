@@ -1,52 +1,50 @@
-# Three-clock single-slot refinement
+# Two-clock refinement
 
-Each valid request compares its amount with the current unsigned
-balance. A successful positive debit creates an optional write record.
-A valid zero amount succeeds, may read, and never writes. Invalid slots
-make no response or effect. Reset is a startup or quiescent operation,
-not an in-flight abort.
+Let a request be accepted at edge i. A logical successful debit changes
+the balance at that request's sequence position, while the physical RAM
+write (if any) occurs at edge i+3. The physical representation is
+H = 2^W − 1 − balance. Hence a requested debit x succeeds exactly when
+H + x has no unsigned carry out. On success, H + x is the new physical
+value; on failure the physical row is unchanged. Zero succeeds but does
+not need to write.
 
-| Age | Work for request i |
-| ---: | --- |
-| 0 | Accept key and amount, launch the RAM read. If the simultaneous i−4 write matches, suppress the physical read and remember that record. |
-| 1 | The RAM output register receives the sample. The i−3 record overrides the i−4 record if its key matches. |
-| 2 | Capture the latest of the sample and the overrides, including i−2. Register whether the newly published i−1 record matches this key. |
-| 3 | Select that matching latest record inside the carry cells, subtract, and publish this slot's response and optional write record. |
-| 4 | Write the valid positive record to RAM. |
+| Edge | Work for request i |
+| --- | --- |
+| i | Latch the key and amount; sample RAM unless an accepted request i−3 for this key already supplies the exact same-or-newer value. |
+| i+1 | Use registered RAM or the carried i−3 value. Record whether an accepted i−2 for this key supersedes that value. The latest accepted i−1 value is also available in the forward register for the next step. |
+| i+2 | Evaluate cold/older and latest operands through independent carries. Use the latest only when the immediately preceding accepted slot has the same key. Register its qualified result and selected data. |
+| i+3 | Write the registered value only if the request was valid, successful, and nonzero. |
 
-Immediately before the request's read at age zero, all records
-through i−5 have physically landed. The simultaneous i−4 record is
-either disjoint or available for forwarding at that exact edge.
-Subsequent matching versions overwrite this sample in increasing
-age order. The i−1 record publishes at i+2 and is ready after that
-edge; the final selection is available throughout the arithmetic
-interval leading to age three. Induction on requests gives the same
-logical state and result as the sequential specification, indefinitely
-for either repeated or interleaved keys. The next update never consumes
-a failed candidate word: its record validity remains false.
+Immediately before the read at i, the RAM contains effects through i−4
+for this key. The absolute snapshot from i−3 supersedes that read
+exactly when i−3 was accepted for the same key. This includes accepted
+zero: the snapshot is valid but no physical writer is created. Later
+matching accepted snapshots from i−2 and i−1 override in time order.
+A rejected or invalid request never supplies an effect. The selected
+operand is therefore the prestate of request i, regardless of how many
+consecutive requests use the same key.
 
-## Fused data select and subtract
+The oldest-match suppression also excludes simultaneous physical
+same-row read/write: every physical write is a subset of the matching
+accepted snapshots for which the read is suppressed. For a bubble,
+unused forward flags and values are not observations. A bubble cannot
+produce a valid result or a physical write. The register preload input
+must select both response and state from the same branch; checks inspect
+the physical selection pins rather than taking this from RTL syntax.
 
-For each bit let t be the amount bit, r be the regular input bit,
-v be the forwarded bit, and h be the registered selection. Set
-s=(h ? v : r), P=s XOR NOT t, carry-in=1 at the bottom. The output
-is P XOR carry. When P=1 the carry propagates; when P=0 the two
-addend bits agree and the outgoing carry is NOT t. In a CCU2C half,
-map A=t, B=v, C=r, D=h with INIT=0x99a5. The LUT4 produces P and
-the built-in LUT2 produces NOT t, fusing the word select with the
-carry cell rather than inserting an external 64-bit multiplexer.
-Odd-width padding has zero amount and balance and propagates the
-final carry. The carry is the no-borrow result.
+The full-width induction chooses an arbitrary watched key. Its initial
+value is arbitrary, the unrelated RAM outputs are overapproximated by
+unconstrained values, and after the initial reset the request stream is
+arbitrary. Invariants connect the watched physical row and its pending
+effects to the sequential prestate, the response at i+2 and the actual
+write at i+3. Provable for every watched key, this yields the full
+memory result; no stream bound or limited key subset is assumed. This is
+a proof of the RTL/memory-interface model, not of silicon timing or
+arbitrary midstream reset semantics. The separate placed-netlist checks
+test the RAM guard and registered selection under the vendor logic
+models, and pack/unpack checks the encoded register mode.
 
-[Contract.lean](Contract.lean) proves observability, timed encoding
-injectivity and the latest-write lemma. The schedule above is the
-refinement argument linking these to RTL; the RTL itself is not a
-Lean equivalence theorem. Arbitrary W64/K8192 initialization needs
-524,288 bits of state information. With three valid pending results
-at a busy cut, use amount 0 or maximum on one nonmaximum row to
-independently choose the unreported bits without changing memory.
-The integer information floor there is 524,291 bits. Neither bound
-is a LUT, BRAM, or routed-delay lower bound.
-
-See [the route and verification report](../fpga/README.md) for
-trade-offs and exact timings.
+The earlier [Lean contract](Contract.lean) states abstract conditional
+update and forwarding properties. The executable FPGA proof depends on
+the mechanically instrumented production RTL, not on treating the
+abstract Lean lemmas as a direct hardware proof.

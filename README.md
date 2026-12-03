@@ -66,9 +66,11 @@ Delaying outputs or inserting pipeline registers without reducing the state-upda
 
 ## Current implementation
 
-The single implementation is the [three-clock ECP5 conditional updater](fpga/README.md).
+The sole implementation is the [two-clock ECP5 conditional updater](fpga/README.md).
 It accepts one request per clock and uses 32 ECP5 EBRs for 8,192
-independent 64-bit balances. [The refinement argument](research/single-slot.md)
-and [Lean contract lemmas](research/Contract.lean) separate logical
-correctness from physical timing. The routed median corresponds to
-17.83 ns from core acceptance to response; the 250 MHz objective is not achieved.
+independent 64-bit balances. The [refinement argument](research/single-slot.md)
+and the executable formal checks separate logical correctness from physical
+timing. The routed median from core acceptance to response is 11.09 ns on
+the initial six seeds and 10.99 ns on the separate six-seed confirmation;
+the 200 and 250 MHz objectives are not achieved. These are post-route
+estimates, not physical board measurements.

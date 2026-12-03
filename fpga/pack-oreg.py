@@ -1,45 +1,29 @@
-# Validate and pack the fixed W64/K8192 output-register mapping.
-from collections import defaultdict, Counter
-import json,sys
-d=json.load(open(sys.argv[1]));[m]=[x for x in d["modules"].values() if int(x.get("attributes",{}).get("top","0"),2)]; cells=m["cells"]; net=m["netnames"]
-sink=defaultdict(list)
-for n,c in cells.items():
- for p,k in c["port_directions"].items():
-  if k=="input":
-   for v in c["connections"].get(p,[]):
-    if isinstance(v,int):sink[v].append((n,p))
-top_outputs={b for port in m["ports"].values() if port["direction"] in ("output","inout") for b in port["bits"]}
-sampled=net["core.state_bank.sampled"]["bits"]; rd=net["core.raw"]["bits"]
-assert len(sampled)==len(rd)==64 and len(set(sampled))==64
-want=dict(zip(sampled,rd))
-assert all("init" not in net[n].get("attributes",{}) for n in ("core.raw","core.state_bank.sampled"))
-kept=set(); remove=set(); packed=0
-for n,c in list(cells.items()):
- if c["type"]!="DP16KD":continue
- p=c["connections"];attr=c["parameters"]
- assert int(attr["DATA_WIDTH_A"],2)==int(attr["DATA_WIDTH_B"],2)==2 and attr["GSR"]=="DISABLED"
- assert attr["REGMODE_B"]=="NOREG" and p["OCEB"]==["1"] and p["RSTB"]==["0"] and p["WEB"]==["0"]
- changed=0
- for name,bb in list(p.items()):
-  if not name.startswith("DOB") or len(bb)!=1 or bb[0] not in want:continue
-  b=bb[0]; assert b not in kept
-  [(f,port)]=sink[b]; assert port=="DI" and f not in remove
-  ff=cells[f]; q=ff["connections"]; a=ff["parameters"]
-  assert ff["type"]=="TRELLIS_FF" and q["CLK"]==p["CLKB"] and q["LSR"]==["0"]
-  assert q["DI"]==[b] and q["Q"]==[want[b]]
-  assert a["CEMUX"].strip()=="1" and a["CLKMUX"]=="CLK" and a["GSR"]=="DISABLED"
-  p[name]=q["Q"]; kept.add(b); remove.add(f); changed+=1
- assert changed==2
- # x2 uses NORMAL, not the mapper's default READBEFOREWRITE.
- # A is used only for writing, B only for reading, and the RTL forbids overlaps.
- assert p["CLKA"]==p["CLKB"] and attr["REGMODE_A"]=="NOREG"
- assert attr["WRITEMODE_A"]==attr["WRITEMODE_B"]=="READBEFOREWRITE"
- assert all(b not in sink and b not in top_outputs
-            for pin,bits in p.items() if pin.startswith("DOA")
-            for b in bits if isinstance(b,int))
- attr["WRITEMODE_A"]=attr["WRITEMODE_B"]="NORMAL"
- attr["REGMODE_B"]="OUTREG";packed+=1
-assert packed==int(sys.argv[3]) and kept==set(want) and len(remove)==64
-for f in remove:del cells[f]
-json.dump(d,open(sys.argv[2],"w"))
-print("REGISTERED",packed,"EBR",len(remove),"FF migrated",dict(Counter(x["type"] for x in cells.values())))
+import sys,json,re,collections
+h=1;s=json.load(open('mapped.json'));m=s['modules']['ca_stripe_ingress'];cs=m['cells'];ns=m['netnames']
+ram=sorted((n for n,x in cs.items() if x['type']=='DP16KD'));assert len(ram)==32*h,ram
+used=[set()for _ in range(h)]
+sinks=collections.defaultdict(list);outs={b for p in m['ports'].values() if p['direction']=='output' for b in p['bits']};dups=set()
+for n,c in cs.items():
+ for p,v in c['connections'].items():
+  if c['port_directions'][p]=='input':
+   for b in v:
+    if isinstance(b,int):sinks[b].append((n,p))
+rem=set();groups=[]
+for n in ram:
+ hit=re.search(r'b\[(\d+)\]\.unit\.store\.mem\.0\.(\d+)$',n);assert hit,n;j,a=map(int,hit.groups());groups.append((j,a))
+ c=cs[n];p=c['parameters'];q=c['connections']
+ assert p['REGMODE_A']==p['REGMODE_B']=='NOREG' and p['GSR']=='DISABLED' and int(p['DATA_WIDTH_A'],2)==int(p['DATA_WIDTH_B'],2)==2
+ assert q['CLKA']==q['CLKB'] and q['OCEB']==['1'] and q['RSTB']==q['WEB']==['0']
+ assert not any(isinstance(b,int) and (b in outs or b in sinks) for k,v in q.items() if k.startswith('DOA') for b in v)
+ aliases=['core.b['+str(j)+'].unit.'+x for x in ('raw','store.q','cold.a','cold.aa')]; cand=[set(ns[name]['bits']) for name in aliases if name in ns];assert cand and all(x==cand[0] for x in cand);expect=cand[0]
+ for k,v in q.items():
+  if not k.startswith('DOB') or not v or v[0] not in sinks:continue
+  b=v[0];assert b not in outs;[(fn,fp)]=sinks[b];f=cs[fn];fq=f['connections'];fa=f['parameters']
+  assert fp=='DI' and fn not in rem and f['type']=='TRELLIS_FF' and fq['CLK']==q['CLKB'] and fq['LSR']==['0'] and fq['DI']==[b] and fq['Q'][0] in expect and fq['Q'][0] not in used[j]
+  assert fa['CEMUX'].strip()=='1' and fa['GSR']=='DISABLED' and fa['CLKMUX']=='CLK'
+  rem.add(fn);used[j].add(fq['Q'][0]);q[k]=fq['Q']
+ p['REGMODE_B']='OUTREG';p['WRITEMODE_A']=p['WRITEMODE_B']='NORMAL'
+assert sorted(groups)==[(j,i)for j in range(h) for i in range(32)]
+assert len(rem)==64*h and all(len(x)==64 for x in used),[len(x)for x in used]
+for n in rem:del cs[n]
+json.dump(s,open('packed.json','w'));print('verified',h,'homes',len(ram),'x2 OUTREG, external FF absorbed',len(rem),collections.Counter(c['type'] for c in cs.values()))

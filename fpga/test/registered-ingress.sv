@@ -1,7 +1,5 @@
-// OOC evidence harness: expose the synchronous producer, including the
-// L3-critical producer-to-EBR CE/address path. The inner acceptance edge
-// still defines L3; use the identical source register on the L4 control.
-module ca_optional_debit_l3_read_valid_ingress #(
+// Matched synchronous producer. It times address/CE ingress, outside the core's two response edges.
+module ca_stripe_ingress #(
   parameter integer W=64,A=13
 ) (
   input wire clk,reset,slot_valid,
@@ -17,7 +15,8 @@ module ca_optional_debit_l3_read_valid_ingress #(
     else pv<=slot_valid;
     pk<=slot_key; pa<=slot_amount;
   end
-  ca_optional_debit_ccu_l3_read_valid #(.W(W),.A(A)) core(
+  ca_conditional_update_l2 #(.W(W),.A(A)) core(
     clk,reset,pv,pk,pa,result_valid,result
   );
 endmodule
+

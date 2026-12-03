@@ -26,3 +26,4 @@ while todo:
                 for v in x['connections'][p] if isinstance(v, int))
 with open(sys.argv[2], 'w') as f:
     json.dump({'ebr': ebrs, 'ce': sorted(comb), 'ff': sorted(ff)}, f)
+

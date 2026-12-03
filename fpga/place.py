@@ -26,7 +26,7 @@ assert options
 score,mx,my,selected=min(options,key=lambda a:a[0])
 print('physical hub',mx,my,'score',score,'legal EBR rows',dict(rows))
 if layout=='compact_rams':
-    for cell,(_,_,bel) in zip(design['ebr'],sorted(selected,key=lambda a:(a[0],a[1]))):
+    for cell,bel in json.load(open('map.json')).items():
         assert cell in names
         ctx.bindBel(bel,ctx.cells[cell],STRENGTH_USER)
 elif layout=='compact_region':
@@ -36,9 +36,17 @@ else: raise ValueError(layout)
 ctx.createRectangularRegion('gate',max(1,mx-5),my-4,mx+5,my+4)
 ctx.createRectangularRegion('source',max(1,mx-8),my-6,mx+8,my+6)
 
+fixed={}
+legal=set(ctx.getBels())
+for cell,slot in fixed.items():
+    bel=f'X{mx}/Y{my}/{slot}'
+    assert cell in names and bel in legal,(cell,bel)
+    ctx.bindBel(bel,ctx.cells[cell],STRENGTH_USER)
+
 for cell in design['ce']:
     assert cell in names,cell
     ctx.constrainCellToRegion(cell,'gate')
 for cell in design['ff']:
     assert cell in names,cell
     ctx.constrainCellToRegion(cell,'source')
+
