@@ -63,3 +63,7 @@ All requests are valid and the output consumer is always ready. There is no assu
 - **Costs and scaling:** report the feedback critical path, achievable clock frequency, initiation interval, end-to-end latency, and hardware resources. Vary state width and key capacity; count any added storage, ports, arithmetic, and selection logic.
 
 Delaying outputs or inserting pipeline registers without reducing the state-update feedback path does not meet the optimization objective. No algorithm, implementation language, verification method, hardware target, or clock frequency is prescribed.
+
+## Current implementation
+
+The repository contains one [banked 1R1W residue RTL](fpga/README.md), with its [refinement argument](research/residue8.md) and [Lean lemmas](research/Residue8.lean). The W64/K8192 build implements II=1 and seven-edge result latency; the 250 MHz and sub-1,000 LUT4/FF figures are design goals, not achieved specifications.
