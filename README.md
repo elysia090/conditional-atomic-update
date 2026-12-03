@@ -66,4 +66,8 @@ Delaying outputs or inserting pipeline registers without reducing the state-upda
 
 ## Current implementation
 
-The repository contains one [banked 1R1W residue RTL](fpga/README.md), with its [refinement argument](research/residue8.md) and [Lean lemmas](research/Residue8.lean). The W64/K8192 build implements II=1 and seven-edge result latency; the 250 MHz and sub-1,000 LUT4/FF figures are design goals, not achieved specifications.
+The single implementation is the [four-clock ECP5 conditional updater](fpga/README.md).
+It accepts one request per clock and uses 32 ECP5 EBRs for 8,192
+independent 64-bit balances. [The refinement argument](research/single-slot.md)
+and [Lean contract lemmas](research/Contract.lean) separate logical
+correctness from physical timing. The stated 250 MHz objective is not achieved.
