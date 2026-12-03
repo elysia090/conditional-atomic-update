@@ -25,8 +25,9 @@ Without a file the ordinary balance at key k is 15 + 3k. Keep the
 registered-ingress harness when comparing timing. For a build using a
 custom image, `python3 fpga/test/check-image.py RUN/packed.json IMAGE`
 checks all 524,288 live initialization bits against the original balances. `SEEDS` may select a
-subset for iteration; the reported experiment uses seeds 1–12, and those
-are the default for both scripts.
+subset for iteration. Both scripts default to seeds 1–12. To repeat the
+36-seed comparison below, export `SEEDS="$(seq 1 36 | xargs)"` before
+running them. The control is commit `2ef191a` with its own floorplan.
 
 Simulation compares each request against a sequential oracle, observes
 the physical port sequence (including a simulation-only poisoned
@@ -45,27 +46,51 @@ experiment is not for programming a board.
 
 ## Post-route evidence
 
-ECP5-25/CABGA381, speed grade −6, OOC, 250 MHz constraint, with the same
-registered ingress as the previous three-clock reference. No timing
-exception hides a producer or writeback path.
+Target: ECP5-25/CABGA381, speed grade −6, OOC, 250 MHz constraint, same
+registered producer and no timing exceptions. The two-clock arithmetic,
+RAM image, ports and transaction schedule are unchanged from `2ef191a`.
+The synthesized and packed input to nextpnr is byte-identical. Two
+placement changes work together: the immediately preceding-state carry
+chain sits at Y24 rather than Y27, across the Y25 EBR row from the cold
+chain at Y26; 28 of the 32 two-bit EBRs exchange sites, assigned by their
+read route to the cold chain and the remaining carry distance. A model
+of single uncongested routes guided the assignment; it is not a bound
+on the routed design. Moving only the hot row did not improve all
+confirmation groups.
 
-| Design | Seeds | Fmax by seed (MHz) | Median MHz | Cycles / median ns | Packed COMB | FF | EBR |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Two-clock | 1–6 | 179.37 / 181.46 / 182.92 / 176.62 / 176.46 / 182.48 | 180.41 | 2 / 11.086 | 271 | 449 | 32 |
-| Previous three-clock (`0c61d7e`) | 1–6 | 170.68 / 172.15 / 167.98 / 163.21 / 167.20 / 168.58 | 168.28 | 3 / 17.83 | 335 | 592 | 32 |
-| Two-clock | 7–12 | 182.48 / 181.39 / 181.39 / 182.98 / 184.47 / 181.09 | 181.94 | 2 / 10.993 | 271 | 449 | 32 |
-| Previous three-clock (`0c61d7e`) | 7–12 | 172.21 / 163.93 / 169.72 / 169.38 / 157.60 / 170.42 | 169.55 | 3 / 17.69 | 335 | 592 | 32 |
+Both placements use 271 packed TRELLIS_COMB cells (117 logic LUT4s and
+154 carry-mode halves), 449 fabric FFs, 32 EBRs and zero DSPs. With II=1,
+the frequency in MHz is also the throughput in millions of updates/s.
+Response is measured from core acceptance as two clock periods ($2000/f$
+ns for frequency $f$ in MHz).
 
-The aggregate median is 181.42 MHz (11.024 ns); 5/12 seeds meet 11 ns
-and the fastest is 10.842 ns. Throughput improved in all 12 matched
-seeds, with the same EBR count and no DSP. Five critical paths terminate
-at the cold DI input of a result/data register and seven at a hot M
-input; none terminate at the EBR read enable. The figures are modelled
-post-route timing, not board measurements or 200/250 MHz sign-off.
+| Matched seeds | Previous median MHz | Revised median MHz | Revised response ns at median | Faster seeds |
+| --- | ---: | ---: | ---: | ---: |
+| 1–6 | 180.41 | 184.60 | 10.834 | 6/6 |
+| 7–12 | 181.94 | 185.58 | 10.777 | 6/6 |
+| 13–18 | 182.47 | 184.91 | 10.816 | 4/6 |
+| 19–24 | 183.26 | 185.56 | 10.778 | 5/6 |
+| 25–36 (fresh after freezing the combined layout) | 181.13 | 184.33 | 10.850 | 10/12 |
+| **All 36** | **181.89** | **185.24** | **10.797** | **31/36** |
 
-`verify.sh` checks the actual placed control and capture cones on all 12
-routes with the ECP5 cell models, including all RAM enables/addresses
-and 65 native preload FFs. Mutating the preload mode, its hot data, or
-read gating must fail the corresponding check. A separate arbitrary-row
-k-induction uses the production RTL, and an offline pack/unpack verifies
-the encoded FF modes. See the [refinement argument](../research/single-slot.md).
+The sample minimum rose from 169.09 to 180.96 MHz and the 11 ns count
+from 18 to 32 out of 36. Seeds 13, 17, 20, 30 and 34 regressed. The
+fastest revised seed reached 187.34 MHz: neither 200 nor 250 MHz was
+met. The earlier three-clock design (`0c61d7e`) had measured 168.28 MHz /
+17.83 ns on seeds 1–6 and used 335 packed COMB and 592 FF.
+[Per-seed reports](measurements/placement-pairs.csv) list both frequencies
+and each worst path. On the revised layout 21/36 worst paths run from an
+EBR output through the cold chain to the answer FF's DI; median routing
+and logic along these paths are 1.402 and 2.980 ns. The other 15 end at
+a hot M input (14 state, one answer), with medians of 1.941 and 2.980
+ns. These components exclude clock-to-Q and setup; the final frequency
+uses the whole path. These results model this target and are not board
+measurements or a general lower bound.
+
+All 36 revised routes passed the placed-cone checks in `verify.sh`
+with the ECP5 cell models, including all RAM enables/addresses and 65
+native preload FFs. Three deliberate mutations were rejected. A separate
+arbitrary-row k-induction proves the production RTL for arbitrary stream
+length. An ordinary non-OOC pack/unpack with this floorplan verified the
+serialized FF configuration (not board I/O timing). See the
+[refinement argument](../research/single-slot.md).

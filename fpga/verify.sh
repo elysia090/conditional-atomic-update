@@ -25,7 +25,8 @@ grep -E 'successful proof by k-induction|DONE \(PASS' full.log
 # A distinct, ordinary non-OOC placement materializes a real bitstream. Do not program it:
 # unconstrained package I/O assignments are only for verifying the final serialized metadata.
 mkdir bitcheck; cd bitcheck
-nextpnr-ecp5 --25k --package CABGA381 --speed 6 --freq 160 --timing-allow-fail --lpf-allow-unconstrained --seed 1 \
+cp "$run/map.json" "$run/placement.json" .
+nextpnr-ecp5 --25k --package CABGA381 --speed 6 --freq 250 --pre-place "$src/place.py" --timing-allow-fail --lpf-allow-unconstrained --seed 1 \
  --json "$run/packed.json" --textcfg functional.config --write functional.routed.json >pnr.log 2>&1
 ecppack functional.config functional.bit
 ecpunpack functional.bit decoded.config
