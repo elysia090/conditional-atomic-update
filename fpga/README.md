@@ -35,7 +35,13 @@ registered producer presents the request to the core; the producer is
 not a core stage. Resource counts include that test harness.
 
 The audited packing script checks and moves 64 read FFs into 32
-8192×2 DP16KD output registers. Placement groups those EBRs in the
+8192×2 DP16KD output registers and sets both x2 ports to NORMAL.
+Port A is write-only and its output is unused; port B never writes.
+With same-row conflicts suppressed, the mode change leaves all observed
+values unchanged and the same six routed results were reproduced. The
+[Lattice memory guide, A.4](https://www.latticesemi.com/view_document?document_id=50466)
+lists NORMAL for all widths and limits READBEFOREWRITE to wider modes.
+Placement groups those EBRs in the
 right half, near the read-enable cone. The placement script binds
 existing cells; it does not replicate any logic or alter the packed
 netlist.

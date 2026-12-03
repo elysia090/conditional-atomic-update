@@ -8,6 +8,7 @@ for n,c in cells.items():
   if k=="input":
    for v in c["connections"].get(p,[]):
     if isinstance(v,int):sink[v].append((n,p))
+top_outputs={b for port in m["ports"].values() if port["direction"] in ("output","inout") for b in port["bits"]}
 sampled=net["core.state_bank.sampled"]["bits"]; rd=net["core.raw"]["bits"]
 assert len(sampled)==len(rd)==64 and len(set(sampled))==64
 want=dict(zip(sampled,rd))
@@ -29,6 +30,14 @@ for n,c in list(cells.items()):
   assert a["CEMUX"].strip()=="1" and a["CLKMUX"]=="CLK" and a["GSR"]=="DISABLED"
   p[name]=q["Q"]; kept.add(b); remove.add(f); changed+=1
  assert changed==2
+ # x2 uses NORMAL, not the mapper's default READBEFOREWRITE.
+ # A is used only for writing, B only for reading, and the RTL forbids overlaps.
+ assert p["CLKA"]==p["CLKB"] and attr["REGMODE_A"]=="NOREG"
+ assert attr["WRITEMODE_A"]==attr["WRITEMODE_B"]=="READBEFOREWRITE"
+ assert all(b not in sink and b not in top_outputs
+            for pin,bits in p.items() if pin.startswith("DOA")
+            for b in bits if isinstance(b,int))
+ attr["WRITEMODE_A"]=attr["WRITEMODE_B"]="NORMAL"
  attr["REGMODE_B"]="OUTREG";packed+=1
 assert packed==int(sys.argv[3]) and kept==set(want) and len(remove)==64
 for f in remove:del cells[f]
