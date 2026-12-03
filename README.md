@@ -22,7 +22,7 @@ Back-to-back requests may target the same key indefinitely. Each must observe th
 
 ## Formal specification
 
-Fix a finite key set $K$ and a state width $w$. States and amounts are unsigned $w$-bit integers. Let $M_t$ be the sequential state after processing the first $t$ requests, beginning at an arbitrary initial state $M_0$. For request $(k_t,x_t)$ accepted in cycle $t$:
+Fix a finite key set $K$ and finite widths for the unsigned states and amounts. Compare their numerical values even if the widths differ. Let $M_t$ be the sequential state after processing the first $t$ requests, beginning at an arbitrary initial state $M_0$. For request $(k_t,x_t)$ accepted in cycle $t$:
 
 $$
 b_t = \mathbf{1}\{M_t[k_t] \ge x_t\}.
