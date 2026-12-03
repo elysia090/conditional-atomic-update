@@ -36,20 +36,6 @@ else: raise ValueError(layout)
 ctx.createRectangularRegion('gate',max(1,mx-5),my-4,mx+5,my+4)
 ctx.createRectangularRegion('source',max(1,mx-8),my-6,mx+8,my+6)
 
-fixed={
- 'core.tx_key_TRELLIS_FF_Q_11':'SLICED.FF0',
- 'pv_LUT4_A_D_LUT4_Z_D_PFUMX_Z_C0_LUT4_Z':'SLICED.K0',
- 'pv_LUT4_A_D_LUT4_Z_D_PFUMX_Z_BLUT_LUT4_Z':'SLICEC.K0',
- 'pv_LUT4_A_D_LUT4_Z_D_PFUMX_Z_ALUT_LUT4_Z':'SLICEC.K1',
- 'pv_LUT4_A_D_LUT4_Z':'SLICEA.K0',
- 'pv_LUT4_A':'SLICEB.K0',
-}
-legal=set(ctx.getBels())
-for cell,slot in fixed.items():
-    bel=f'X{mx}/Y{my}/{slot}'
-    assert cell in names and bel in legal,(cell,bel)
-    ctx.bindBel(bel,ctx.cells[cell],STRENGTH_USER)
-
 for cell in design['ce']:
     assert cell in names,cell
     ctx.constrainCellToRegion(cell,'gate')

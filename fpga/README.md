@@ -41,10 +41,25 @@ With same-row conflicts suppressed, the mode change leaves all observed
 values unchanged and the same six routed results were reproduced. The
 [Lattice memory guide, A.4](https://www.latticesemi.com/view_document?document_id=50466)
 lists NORMAL for all widths and limits READBEFOREWRITE to wider modes.
-Placement groups those EBRs in the
-right half, near the read-enable cone. The placement script binds
-existing cells; it does not replicate any logic or alter the packed
-netlist.
+Placement groups the same EBRs in the right half near the read-enable cone.
+The previous layout used additional fixed LUT placements tied to the old
+logic; the new layout uses the same EBR locations and logic regions but
+does not bind obsolete LUT names.
+
+## Read admission and forwarding
+
+For a valid request outside reset, a suppressed read means precisely
+that an older write to the same row is being committed. The EBR read
+enable and the saved forwarding decision use that same Boolean. On an
+invalid slot the forwarding value is unobservable: that slot can neither
+return a valid response nor publish a write. The normal read, physical
+write, and zero-amount activity are unchanged.
+
+For the 13-bit key, the read-enable expression is factored into three
+LUT4 levels: seven two-bit equality checks (one zero-padded), two
+reductions, and a final gate that applies read validity and reset.
+The write-valid bit enters one reduction, not a separate serial stage.
+The physical two-port same-row guard remains mandatory.
 
 ## Post-route evidence
 
@@ -52,13 +67,27 @@ ECP5-25/CABGA381, speed grade −6, W64/K8192, one clock, out of context,
 250 MHz constraint. These are routed-model numbers, not a board
 measurement or a clock-pulse-width sign-off.
 
-| Build | MHz, matched seeds 1–6 | Median MHz | Result latency | Mapped LUT4 | Packed COMB | FF | EBR | DSP |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Three-clock updater | 163.83 / 165.32 / 155.93 / 150.85 / 148.68 / 162.87 | 159.40 | 18.82 ns | 277 | 345 | 592 | 32 | 0 |
-| Historical four-clock control, same ingress | 159.87 / 157.93 / 155.55 / 167.87 / 156.94 / 164.69 | 158.90 | 25.17 ns | 268 | 336 | 678 | 32 | 0 |
+| Build | Seeds | MHz by seed | Median MHz | Response (cycles / median ns) | LUT4 | Packed COMB | FF | EBR | DSP |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared-decision L3 | 1–6 | 170.68 / 172.15 / 167.98 / 163.21 / 167.20 / 168.58 | 168.28 | 3 / 17.83 | 267 | 335 | 592 | 32 | 0 |
+| Previous L3 (`cf641f3`) | 1–6 | 163.83 / 165.32 / 155.93 / 150.85 / 148.68 / 162.87 | 159.40 | 3 / 18.82 | 277 | 345 | 592 | 32 | 0 |
+| Shared-decision L3 | 7–12 | 172.21 / 163.93 / 169.72 / 169.38 / 157.60 / 170.42 | 169.55 | 3 / 17.69 | 267 | 335 | 592 | 32 | 0 |
+| Previous L3 (`cf641f3`) | 7–12 | 158.00 / 154.32 / 157.41 / 160.28 / 158.15 / 158.00 | 158.00 | 3 / 18.99 | 277 | 345 | 592 | 32 | 0 |
 
-The three-clock build has 86 fewer FFs and a shorter time to result.
-It is not a strict all-resource Pareto win: mapped LUT4 rises, reads
-of some zero requests are added, and the clock result varies by seed.
-No seed meets 250 MHz. The limiting routed path remains the read-enable
-path to the EBR. Historical implementations are not shipped.
+The new design wins on each of the 12 matched seeds, with no extra
+cycles, read/write operations, or storage. Eight of its 12 worst paths
+end on the EBR read enable, compared with all 12 for the predecessor.
+No seed meets 250 MHz. Historical RTL is not shipped.
+
+To reproduce seeds 7–12 after the standard run, from its work directory
+use the same packed design and absolute placement script path:
+
+    for seed in 7 8 9 10 11 12; do
+        "$BIN/nextpnr-ecp5" --25k --package CABGA381 --speed 6 --freq 250 \
+            --out-of-context --timing-allow-fail --seed "$seed" --json packed.json \
+            --pre-place "$FPGA/place.py" --report "seed$seed.report.json" \
+            >"seed$seed.log" 2>&1
+    done
+
+Here `BIN` is the suite's `bin` directory and `FPGA` is the checkout's
+`fpga` directory, both specified as absolute paths.

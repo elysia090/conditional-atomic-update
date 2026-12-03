@@ -54,6 +54,22 @@ module ca_slot_outreg_bank_ccu #(
   end
 endmodule
 
+// Exact three-LUT4 decision for a 13-bit physical 1R1W row.  No inferred
+// key path, no I/O register retiming and no speculative reads or writes.
+// Every pair of address bits fits one LUT, including the odd zero-padded pair.
+module ca_ce13 #(parameter integer A=13)(input wire [A-1:0] key,previous, input wire write_valid,read_valid,reset, output wire ce);
+ wire [13:0] a={{(14-A){1'b0}},key}, b={{(14-A){1'b0}},previous};
+ wire [6:0] eqp;
+ for(genvar i=0;i<7;i=i+1) begin: pairs
+   LUT4 #(.INIT(16'h9009)) key_pair(.A(a[2*i]),.B(b[2*i]),.C(a[2*i+1]),.D(b[2*i+1]),.Z(eqp[i]));
+ end
+ wire g0,g1;
+ LUT4 #(.INIT(16'h8000)) lower(.A(eqp[0]),.B(eqp[1]),.C(eqp[2]),.D(eqp[3]),.Z(g0));
+ LUT4 #(.INIT(16'h8000)) upper(.A(eqp[4]),.B(eqp[5]),.C(eqp[6]),.D(write_valid),.Z(g1));
+ // A=lower B=upper C=read_valid D=reset
+ LUT4 #(.INIT(16'h0070)) select_ce(.A(g0),.B(g1),.C(read_valid),.D(reset),.Z(ce));
+endmodule
+
 // Fixed three-edge response. All valid slots may read; zero debits do not write.
 module ca_optional_debit_ccu_l3_read_valid #(
   parameter integer W=64,A=13,INIT_BASE=15,XCOLL=0,SUPPRESS=1
@@ -93,7 +109,10 @@ module ca_optional_debit_ccu_l3_read_valid #(
   wire physical_wr=tx_en&&!reset;
   wire rd_request=slot_valid&&!reset;
   wire bank_collision=physical_wr&&(slot_key==tx_key);
-  wire physical_rd=rd_request&&(!SUPPRESS||!bank_collision);
+  wire physical_rd;
+  if (A<=13 && SUPPRESS) begin: factored
+    ca_ce13 #(.A(A)) ctl(slot_key,tx_key,tx_en,slot_valid,reset,physical_rd);
+  end else assign physical_rd=rd_request&&(!SUPPRESS||!bank_collision);
   wire [A-1:0] rd_key=slot_key;
   wire [W-1:0] raw;
   ca_slot_outreg_bank_ccu #(.W(W),.A(A),.INIT_BASE(INIT_BASE),.XCOLL(XCOLL)) state_bank(
@@ -111,7 +130,7 @@ module ca_optional_debit_ccu_l3_read_valid #(
     w1_word<=w1_new ? tx_data : w0_word;
     base<=w2_new ? tx_data : (w1_hit ? w1_word : raw);
     if (reset) begin w0_hit<=0; w1_hit<=0; end
-    else begin w0_hit<=bank_collision; w1_hit<=w1_new||w0_hit; end
+    else begin w0_hit<=SUPPRESS ? !physical_rd : bank_collision; w1_hit<=w1_new||w0_hit; end
   end
 
   wire [W-1:0] difference;

@@ -71,4 +71,4 @@ It accepts one request per clock and uses 32 ECP5 EBRs for 8,192
 independent 64-bit balances. [The refinement argument](research/single-slot.md)
 and [Lean contract lemmas](research/Contract.lean) separate logical
 correctness from physical timing. The routed median corresponds to
-18.82 ns from core acceptance to response; the 250 MHz objective is not achieved.
+17.83 ns from core acceptance to response; the 250 MHz objective is not achieved.
