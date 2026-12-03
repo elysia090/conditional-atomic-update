@@ -24,22 +24,24 @@ else:
     rows = [f'{15 + 3 * key:016x}' for key in range(8192)]
 Path('init.mem').write_text('\n'.join(rows) + '\n')
 PY
-for a in 8 13; do
-  for suppress in 0 1; do
-    "$bin/iverilog" -g2012 -I "$lib" -s tb_optional_debit_ccu \
-      -Ptb_optional_debit_ccu.A="$a" -Ptb_optional_debit_ccu.SUPPRESS="$suppress" \
-      -o sim "$lib/cells_sim_ecp5.v" "$src/rtl/conditional-update.sv" \
-      "$src/test/tb-conditional-update.sv"
-    "$bin/vvp" sim >"sim.$a.$suppress.log"
-    grep '^PASS ' "sim.$a.$suppress.log"
-  done
+for w in 64 9; do
+  a=13
+  if [ "$w" = 9 ]; then a=4; fi
+  "$bin/iverilog" -g2012 -I "$lib" -s tb_l3_read_valid \
+    -Ptb_l3_read_valid.W="$w" -Ptb_l3_read_valid.A="$a" -o sim \
+    "$lib/cells_sim_ecp5.v" "$src/rtl/conditional-update.sv" "$src/test/tb-conditional-update.sv"
+  "$bin/vvp" sim >"sim.$w.log"
+  grep '^PASS ' "sim.$w.log"
 done
 "$bin/yosys" -Q -T -l synth.log -p \
-  "read_verilog -DCA_INIT_MEM -sv \"$src/rtl/conditional-update.sv\"; synth_ecp5 -top ca_optional_debit_ccu -json mapped.json" >/dev/null
+  "read_verilog -DCA_INIT_MEM -sv \"$src/rtl/conditional-update.sv\" \"$src/test/registered-ingress.sv\"; synth_ecp5 -top ca_optional_debit_l3_read_valid_ingress -json mapped.json" >/dev/null
 python3 -B "$src/pack-oreg.py" mapped.json packed.json 32
-for seed in 1 2 3; do
+"$bin/nextpnr-ecp5" --25k --package CABGA381 --speed 6 --freq 250 \
+  --out-of-context --json packed.json --pack-only --write unplaced.json >unplaced.log 2>&1
+python3 -B "$src/make-placement.py" unplaced.json placement.json
+for seed in 1 2 3 4 5 6; do
   "$bin/nextpnr-ecp5" --25k --package CABGA381 --speed 6 --freq 250 \
     --out-of-context --timing-allow-fail --seed "$seed" --json packed.json \
-    --report "seed$seed.report.json" --write "seed$seed.routed.json" \
-    >"seed$seed.log" 2>&1
+    --pre-place "$src/place.py" --report "seed$seed.report.json" \
+    --write "seed$seed.routed.json" >"seed$seed.log" 2>&1
 done

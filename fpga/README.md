@@ -1,11 +1,12 @@
-# Four-clock conditional updater on ECP5
+# Three-clock conditional updater on ECP5
 
-Top: `ca_optional_debit_ccu`. The single datapath computes a conditional
-debit and presents a response four rising edges after acceptance. It
-makes at most one read and one write per clock. A successful positive
-debit produces an optional write record; failures and zero debits do
-not write. Zero debits also skip the read. Same-row physical read/write
-collisions suppress the read and forward the matching write record.
+The sole executable datapath is `ca_optional_debit_ccu_l3_read_valid`.
+A response arrives three rising edges after core acceptance, and the
+core can accept a request on every edge. At most one physical read
+and one physical write issue per edge. A matching write suppresses an
+overlapping physical read; its exact value is forwarded. Zero debits
+never write. They now read when there is no collision, keeping the
+amount-zero test off the RAM read-enable path.
 
 ## Reproduce
 
@@ -16,42 +17,42 @@ Yosys 0.71+164 and nextpnr-ecp5 0.11.1-144-g2b232794:
     fpga/run.sh /path/to/oss-cad-suite/bin /path/to/new-work-directory
     lean research/Contract.lean
 
-The optional third argument is a complete initial image, exactly 8,192
-rows of 16 hex digits, in key order. The default image is `15 + 3*key`.
-Tests independently initialize the store and use the suite's ECP5
-primitive simulation model. The supported synthesis configuration
-suppresses overlaps. The test-only unsuppressed arm poisons read data
-during overlaps to check that forwarding does not rely on either
-memory collision convention.
+The optional third argument is the physical initial image: 8,192 lines
+of exactly 16 hex digits in key order. The default image is `15 + 3*key`.
+The validation instead loads arbitrary patterned initial states and
+checks 20,332 slots, all 19,665 valid responses and all final bank rows
+at W64/K8192. There are 2,622 overlap opportunities, with exact
+suppression in the physical configuration and deliberately poisoned
+read values in a simulation-only arm. An odd-width W9/K16 run also
+passes. The W64 regression performs 4,232 zero-amount reads and no
+zero-amount writes; these are test counts, not power measurements.
 
-Four simulations passed (K=256 and K=8,192, with and without suppression).
-Each checks 3,976 responses against an independent sequential scoreboard,
-with exactly four edges of latency. K=8,192 also checks 3,664 arithmetic
-snapshots, all 8,192 drained rows, 69 collision opportunities, 312 zero
-read skips, and a continuous 67-step matched-forwarding chain.
+The ingress test harness adds the same producer registers used for
+the four-clock physical comparison. It times address, read enable
+and competing feedback arcs, rather than treating the inputs as free.
+The three core cycles are measured from the edge at which the already
+registered producer presents the request to the core; the producer is
+not a core stage. Resource counts include that test harness.
 
-The audited packing step moves 64 unreset, always-enabled output FFs
-into the read register of 32 × 8192×2 DP16KD. It checks pin modes and
-all observable read-bit consumers before changing the netlist.
+The audited packing script checks and moves 64 read FFs into 32
+8192×2 DP16KD output registers. Placement groups those EBRs in the
+right half, near the read-enable cone. The placement script binds
+existing cells; it does not replicate any logic or alter the packed
+netlist.
 
 ## Post-route evidence
 
-ECP5-25/CABGA381, speed grade −6, W64/K8192, single domain, out of
-context, target 250 MHz, seeds 1–3. These are tool-reported circuit
-timings, not a board clock measurement or pulse-width sign-off.
+ECP5-25/CABGA381, speed grade −6, W64/K8192, one clock, out of context,
+250 MHz constraint. These are routed-model numbers, not a board
+measurement or a clock-pulse-width sign-off.
 
-| Build | Result latency | Seed Fmax (MHz) | Median MHz | Mapped LUT4 | Packed COMB | FF | EBR | DSP |
-| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Four-clock fused updater | 4 | 158.91 / 162.68 / 166.17 | 162.68 | 271 | 339 | 600 | 32 | 0 |
+| Build | MHz, matched seeds 1–6 | Median MHz | Result latency | Mapped LUT4 | Packed COMB | FF | EBR | DSP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Three-clock updater | 163.83 / 165.32 / 155.93 / 150.85 / 148.68 / 162.87 | 159.40 | 18.82 ns | 277 | 345 | 592 | 32 | 0 |
+| Historical four-clock control, same ingress | 159.87 / 157.93 / 155.55 / 167.87 / 156.94 / 164.69 | 158.90 | 25.17 ns | 268 | 336 | 678 | 32 | 0 |
 
-At the reported median clock, four cycles are approximately 24.6 ns;
-II=1 would correspond to 162.7 million requests per second. None of the
-routes met 250 MHz. All three limiting paths pass through the
-same-key selection/subtract feedback. A circuit Fmax report does not
-remove the separate EBR clock pulse-width check from the
-[Project Trellis timing database](https://yosyshq.net/prjtrellis-db/ECP5/timing/cell_timing_6.html).
-
-Historical reference points only: canonical Strip8 (L7) reported a
-95.83 MHz median, 2,647 LUT4, 1,392 FF, 32 EBR; the grouped two-candidate
-placement (L7) reported a 163.03 MHz median, 544 LUT4, 883 FF, 32 EBR.
-Neither is an alternate path in this implementation.
+The three-clock build has 86 fewer FFs and a shorter time to result.
+It is not a strict all-resource Pareto win: mapped LUT4 rises, reads
+of some zero requests are added, and the clock result varies by seed.
+No seed meets 250 MHz. The limiting routed path remains the read-enable
+path to the EBR. Historical implementations are not shipped.

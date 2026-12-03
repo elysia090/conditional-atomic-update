@@ -1,100 +1,166 @@
-module tb_optional_debit_ccu;
-  parameter integer W=64,A=8,INPUTS=4217,SUPPRESS=1;
-  reg clk=0;
+`timescale 1ns/1ps
+
+// End-to-end cycle/oracle test, with a second deliberately hostile RAM model.
+// SUPPRESS=0 is a simulation-only control, not a physical EBR configuration.
+module tb_l3_read_valid;
+  parameter integer W=64,A=13,STEPS=20000;
+  localparam integer N=1<<A, M=STEPS+1024;
+  reg clk=0, reset=1, slot_valid=0;
   always #5 clk=~clk;
-  reg reset=1, slot_valid=0;
   reg [A-1:0] slot_key=0;
   reg [W-1:0] slot_amount=0;
-  wire v4,o4;
-  ca_optional_debit_ccu #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(SUPPRESS))
-    natural(clk,reset,slot_valid,slot_key,slot_amount,v4,o4);
-  reg [W-1:0] ref_bank[0:(1<<A)-1];
-  reg [W-1:0] prev_balance[0:INPUTS+15];
-  reg activity[0:INPUTS+15], success[0:INPUTS+15], positive[0:INPUTS+15];
-  integer seed=32'h4e3d09aa, t,j,checked4,samples,collisions,x_reads,zero_skips;
-  integer hit1,hit2,hit3, consecutive_latest,run_latest;
-  reg [63:0] r;
-  function automatic [W-1:0] init_balance(input integer row);
-    reg [63:0] v;
+  wire rv_safe, r_safe, rv_poison, r_poison;
+  ca_optional_debit_ccu_l3_read_valid #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(1)) safe_dut(
+    clk,reset,slot_valid,slot_key,slot_amount,rv_safe,r_safe
+  );
+  ca_optional_debit_ccu_l3_read_valid #(.W(W),.A(A),.XCOLL(1),.SUPPRESS(0)) poison_dut(
+    clk,reset,slot_valid,slot_key,slot_amount,rv_poison,r_poison
+  );
+
+  reg [W-1:0] oracle[0:N-1];
+  reg [W-1:0] expected_data[0:M-1];
+  reg [A-1:0] expected_key[0:M-1];
+  bit expected_valid[0:M-1], expected_ok[0:M-1], expected_write[0:M-1], expected_zero[0:M-1];
+  integer i=0, n_valid=0, n_accept=0, n_reject=0, n_write=0, n_collision=0;
+  integer n_adj_dirty=0, n_adj_reject=0, n_zero=0;
+  integer n_read=0, n_zero_read=0, n_zero_write=0;
+  reg [63:0] rng=64'h8eeb4266522ea962;
+
+  function automatic [63:0] next_rng(input [63:0] v);
+    reg [63:0] y;
     begin
-      v=64'h4e63b6a2f5aec871+64'h610c8864680b583b*64'(row);
-      init_balance=W'((v^(v<<17))|(64'h1<<((W<=64?W:64)-1)));
+      y=v^(v<<13); y=y^(y>>7); next_rng=y^(y<<17);
     end
   endfunction
-  wire real_collision=natural.rd_request&&natural.tx_en&&(natural.rd_key==natural.tx_key);
-  wire should_read=natural.rd_request&&(!SUPPRESS||!real_collision);
-  always @(posedge clk) if (!reset) begin
-    if (natural.latest!==(natural.tx_en&&(natural.key_q[3]==natural.tx_key)))
-      $fatal(1,"registered latest guard not aligned");
-    if (natural.bank_collision!==real_collision || natural.physical_rd!==should_read)
-      $fatal(1,"read mask differs from actual port");
-    if (real_collision) collisions=collisions+1;
-    if (real_collision&&natural.physical_rd) x_reads=x_reads+1;
-    if (natural.valid_q[0]&&!natural.nonzero_q[0]) begin
-      if (natural.physical_rd) $fatal(1,"zero debit touched EBR");
-      zero_skips=zero_skips+1;
-    end
-    if (natural.valid_q[1]&&natural.nonzero_q[1]&&natural.r1_new) hit1=hit1+1;
-    if (natural.valid_q[2]&&natural.nonzero_q[2]&&natural.r2_new) hit2=hit2+1;
-    if (natural.valid_q[3]&&natural.nonzero_q[3]&&natural.latest) begin
-      hit3=hit3+1; run_latest=run_latest+1;
-      if (run_latest>consecutive_latest) consecutive_latest=run_latest;
-    end else run_latest=0;
-  end
-  initial begin
-    checked4=0; samples=0; collisions=0; x_reads=0; zero_skips=0;
-    hit1=0;hit2=0;hit3=0;run_latest=0;consecutive_latest=0;
-    #1;
-    for (j=0;j<(1<<A);j=j+1) begin
-      ref_bank[j]=init_balance(j);
-      natural.state_bank.bank[j]=ref_bank[j];
-    end
-    repeat (3) @(negedge clk);
-    reset=0;
-    for (t=0;t<INPUTS+12;t=t+1) begin
-      r={$random(seed),$random(seed)};
-      slot_valid=t<INPUTS&&((t<192)||r[7:4]!=4'hf);
-      slot_key=t<96 ? A'(1) : (t<192 ? A'(t%5) : (t%7==0 ? A'(t%11) : A'(r)));
-      if (t<64) slot_amount=W'(1);
-      else case (t%17)
-        0: slot_amount='0;
-        1: slot_amount='1;
-        2: slot_amount=ref_bank[slot_key];
-        3: slot_amount=ref_bank[slot_key]+W'(1);
-        4: slot_amount=W'(1)<<(W-1);
-        5: slot_amount=W'(r);
-        6: slot_amount=ref_bank[slot_key]>>1;
-        default: slot_amount=W'(r[7:0]);
-      endcase
-      activity[t]=slot_valid;
-      positive[t]=(slot_amount!='0);
-      prev_balance[t]=ref_bank[slot_key];
-      success[t]=slot_valid&&ref_bank[slot_key]>=slot_amount;
-      if (success[t]) ref_bank[slot_key]=ref_bank[slot_key]-slot_amount;
-      @(posedge clk);
-      if (t>=4&&activity[t-4]&&positive[t-4]) begin
-        if (natural.sword!==prev_balance[t-4])
-          $fatal(1,"missing preceding logical state at %0d: %h want %h",t,
-                 natural.sword,prev_balance[t-4]);
-        samples=samples+1;
-      end
-      #1;
-      if (t>=4) begin
-        if (v4!==activity[t-4] || o4!==success[t-4]) $fatal(1,"natural result/age %0d",t);
-        if (v4) checked4=checked4+1;
-      end else if (v4!==1'b0) $fatal(1,"natural early result %0d",t);
+
+  task automatic cycle(input bit v, input [A-1:0] k, input [W-1:0] x);
+    bit write_en, collision, read_en, want_valid, want_ok;
+    reg [W-1:0] before_row;
+    begin
       @(negedge clk);
+      slot_valid=v; slot_key=k; slot_amount=x;
+      before_row=oracle[k];
+      expected_key[i]=k; expected_valid[i]=v; expected_zero[i]=x==0;
+      expected_ok[i]=v&&(before_row>=x);
+      expected_write[i]=expected_ok[i]&&(x!=0);
+      expected_data[i]=before_row-x;
+      if (expected_write[i]) oracle[k]=expected_data[i];
+      if (v) begin
+        n_valid=n_valid+1;
+        if (x==0) n_zero=n_zero+1;
+        if (expected_ok[i]) n_accept=n_accept+1;
+        else n_reject=n_reject+1;
+        if (i>0&&expected_valid[i-1]&&expected_key[i-1]==k) begin
+          if (expected_write[i-1]) n_adj_dirty=n_adj_dirty+1;
+          else if (!expected_ok[i-1]) n_adj_reject=n_adj_reject+1;
+        end
+      end
+
+      // These monitors run before the NBA updates on the read/write edge.
+      @(posedge clk);
+      write_en=i>=4&&expected_write[i-4];
+      if (safe_dut.physical_wr!==write_en||poison_dut.physical_wr!==write_en)
+        $fatal(1,"i=%0d wrong write enable expected=%b got=%b/%b",
+               i,write_en,safe_dut.physical_wr,poison_dut.physical_wr);
+      collision=0;
+      if (write_en) begin
+        n_write=n_write+1;
+        if (expected_zero[i-4]) n_zero_write=n_zero_write+1;
+        if (safe_dut.tx_key!==expected_key[i-4]||poison_dut.tx_key!==expected_key[i-4]
+            ||safe_dut.tx_data!==expected_data[i-4]||poison_dut.tx_data!==expected_data[i-4])
+          $fatal(1,"i=%0d wrong physical write expected=%0h:%0h",i,expected_key[i-4],expected_data[i-4]);
+        collision=v&&k==expected_key[i-4];
+      end
+      read_en=v;
+      if (read_en&&!collision) begin
+        n_read=n_read+1;
+        if (x==0) n_zero_read=n_zero_read+1;
+      end
+      if (safe_dut.physical_rd!==(read_en&&!collision)||poison_dut.physical_rd!==read_en)
+        $fatal(1,"i=%0d wrong read enables (expected read %b, collision %b)",i,read_en,collision);
+      if (read_en&&(safe_dut.rd_key!==k||poison_dut.rd_key!==k))
+        $fatal(1,"i=%0d wrong read key",i);
+      if (collision) n_collision=n_collision+1;
+
+      #1;  // Result and sampled row after the NBA updates of this same edge.
+      if (collision&&poison_dut.state_bank.sampled!=={W{1'bx}})
+        $fatal(1,"i=%0d the deliberately hostile read did not poison sampled",i);
+      want_valid=i>=3&&expected_valid[i-3];
+      want_ok=want_valid&&expected_ok[i-3];
+      if (rv_safe!==want_valid||rv_poison!==want_valid||r_safe!==want_ok||r_poison!==want_ok)
+        $fatal(1,"i=%0d misaligned or wrong result expected=%b:%b got=%b:%b / %b:%b",
+               i,want_valid,want_ok,rv_safe,r_safe,rv_poison,r_poison);
+      i=i+1;
     end
-    for (j=0;j<(1<<A);j=j+1)
-      if (natural.state_bank.bank[j]!==ref_bank[j])
-        $fatal(1,"drained bank row=%0d",j);
-    if (collisions==0 || zero_skips==0 ||
-        hit1==0 || hit2==0 || hit3==0 || consecutive_latest<40)
-      $fatal(1,"insufficient timed/collision/skip/age/continuous same-key coverage");
-    if ((SUPPRESS&&x_reads!=0) || (!SUPPRESS&&x_reads==0))
-      $fatal(1,"hostile-operation count inconsistent with suppression");
-    $display("PASS optional CCU2C W=%0d K=%0d L4=%0d snapshots=%0d X=%0d potential=%0d zero-skip=%0d older/new=%0d/%0d/%0d chain=%0d",
-             W,1<<A,checked4,samples,x_reads,collisions,zero_skips,hit1,hit2,hit3,consecutive_latest);
+  endtask
+
+  reg [A-1:0] k;
+  reg [W-1:0] x;
+  initial begin
+    #1;  // Replace the default RAM image after its initial block.
+    for (integer j=0;j<N;j=j+1) begin
+      rng=next_rng(rng);
+      oracle[j]=W'(rng);
+    end
+    oracle[0]='0; oracle[1]='1; oracle[2]='1; oracle[3]='0; oracle[4]='1;
+    oracle[5]=W'(2); oracle[6]='1; oracle[7]=W'(1)<<(W-1);
+    for (integer j=0;j<N;j=j+1) begin
+      safe_dut.state_bank.bank[j]=oracle[j];
+      poison_dut.state_bank.bank[j]=oracle[j];
+    end
+    repeat (2) @(posedge clk);
+    #1 reset=0;
+
+    cycle(1,0,'0); cycle(1,0,W'(1)); cycle(1,1,'1); cycle(1,1,W'(1));
+    cycle(1,1,'0); cycle(1,0,'1); cycle(1,7,oracle[7]-1'b1);
+    cycle(1,7,W'(2)); cycle(1,7,W'(1)); cycle(1,7,W'(1));
+    // Read/write same-address overlap precisely four clocks after admission.
+    for (integer j=0;j<12;j=j+1) begin
+      cycle(1,4,W'(1)); cycle(1,3,'0); cycle(0,4,'1); cycle(1,0,'1);
+    end
+    cycle(1,4,W'(1));
+    // Adjacent same-key writes, intervening failures, and nonlocal aliases.
+    for (integer j=0;j<64;j=j+1) begin
+      cycle(1,2,W'(1)); cycle(1,2,'1); cycle(1,2,'0); cycle(1,2,W'(1));
+    end
+    cycle(1,5,W'(2)); cycle(1,6,W'(3)); cycle(1,5,W'(1)); cycle(1,6,W'(4));
+    cycle(1,6,oracle[6]); cycle(1,6,W'(1)); cycle(0,5,'0); cycle(1,6,'0);
+
+    for (integer j=0;j<STEPS;j=j+1) begin
+      rng=next_rng(rng);
+      case (j%8)
+        0,1: k=A'(rng&7);
+        2: k=A'(rng);
+        3,4: k=expected_key[i-1];
+        5: k=expected_key[i-4];
+        6: k=expected_key[i-2];
+        7: k=expected_key[i-3];
+      endcase
+      rng=next_rng(rng);
+      case (j%11)
+        0: x='0;
+        1: x=W'(1);
+        2: x='1;
+        3: x=oracle[k];
+        4: x=oracle[k]+W'(1);
+        5: x=oracle[k]>>1;
+        6: x=oracle[k]>>2;
+        7: x=(oracle[k]>>3)+W'(1);
+        default: x=W'(rng);
+      endcase
+      cycle(j%31!=30,k,x);
+    end
+    repeat (9) cycle(0,'0,'0);
+    for (integer j=0;j<N;j=j+1) begin
+      if (safe_dut.state_bank.bank[j]!==oracle[j]||poison_dut.state_bank.bank[j]!==oracle[j])
+        $fatal(1,"drained state mismatch key=%0d expected=%0h",j,oracle[j]);
+    end
+    if (!(n_collision>=12&&n_adj_dirty>0&&n_adj_reject>0&&n_zero>0&&n_accept>0&&n_reject>0&&n_write>0))
+      $fatal(1,"incomplete directed/random coverage");
+    if (n_zero_read==0||n_zero_write!=0)
+      $fatal(1,"incomplete zero activity check");
+    $display("PASS W=%0d A=%0d slots=%0d valid=%0d accept=%0d reject=%0d reads=%0d writes=%0d collisions=%0d adj_dirty=%0d adj_reject=%0d zero=%0d zero_reads=%0d zero_writes=%0d rows=%0d",
+             W,A,i,n_valid,n_accept,n_reject,n_read,n_write,n_collision,n_adj_dirty,n_adj_reject,n_zero,n_zero_read,n_zero_write,N);
     $finish;
   end
 endmodule

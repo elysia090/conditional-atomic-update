@@ -8,10 +8,10 @@ for n,c in cells.items():
   if k=="input":
    for v in c["connections"].get(p,[]):
     if isinstance(v,int):sink[v].append((n,p))
-sampled=net["state_bank.sampled"]["bits"]; rd=net["state_bank.rd_data"]["bits"]
+sampled=net["core.state_bank.sampled"]["bits"]; rd=net["core.raw"]["bits"]
 assert len(sampled)==len(rd)==64 and len(set(sampled))==64
 want=dict(zip(sampled,rd))
-assert all("init" not in net[n].get("attributes",{}) for n in ("state_bank.rd_data","state_bank.sampled"))
+assert all("init" not in net[n].get("attributes",{}) for n in ("core.raw","core.state_bank.sampled"))
 kept=set(); remove=set(); packed=0
 for n,c in list(cells.items()):
  if c["type"]!="DP16KD":continue

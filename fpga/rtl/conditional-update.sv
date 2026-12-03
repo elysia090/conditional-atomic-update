@@ -42,12 +42,11 @@ module ca_slot_outreg_bank_ccu #(
 );
   (* ram_style="block", no_rw_check *) reg [W-1:0] bank [0:(1<<A)-1];
   reg [W-1:0] sampled;
-  // A named build image supplies one complete initial row per address.
-`ifdef CA_INIT_MEM
-  initial $readmemh("init.mem", bank, 0, (1<<A)-1);
-`else
+  `ifdef CA_INIT_MEM
+  initial $readmemh("init.mem",bank,0,(1<<A)-1);
+  `else
   initial for (integer k=0;k<(1<<A);k=k+1) bank[k]=W'(INIT_BASE+3*k);
-`endif
+  `endif
   always @(posedge clk) if (wr_en) bank[wr_key]<=wr_data;
   always @(posedge clk) begin
     if (rd_en) sampled<=XCOLL&&wr_en&&rd_key==wr_key ? {W{1'bx}} : bank[rd_key];
@@ -55,7 +54,8 @@ module ca_slot_outreg_bank_ccu #(
   end
 endmodule
 
-module ca_optional_debit_ccu #(
+// Fixed three-edge response. All valid slots may read; zero debits do not write.
+module ca_optional_debit_ccu_l3_read_valid #(
   parameter integer W=64,A=13,INIT_BASE=15,XCOLL=0,SUPPRESS=1
 ) (
   input wire clk, reset, slot_valid,
@@ -63,96 +63,83 @@ module ca_optional_debit_ccu #(
   input wire [W-1:0] slot_amount,
   output wire result_valid,result
 );
-  // The logical commit and its response occur on the fourth edge.
-  // No transaction abort/reset in-flight; reset is startup or quiescent.
-  reg [W-1:0] amount_q[0:3];
-  reg [A-1:0] key_q[0:3];
-  reg [3:0] valid_q, nonzero_q;
-  reg match0;
+  reg [W-1:0] amount_q[0:2];
+  reg [A-1:0] key_q[0:2];
+  reg [2:0] valid_q;
+  reg match3;
+  reg [1:0] match2;
   reg [1:0] match1;
-  reg [2:0] match2;
-  reg [2:0] match3;
   always @(posedge clk) begin
     amount_q[0]<=slot_amount;
     key_q[0]<=slot_key;
-    for (integer j=1;j<4;j=j+1) begin
+    for (integer j=1;j<3;j=j+1) begin
       amount_q[j]<=amount_q[j-1];
       key_q[j]<=key_q[j-1];
     end
-    nonzero_q<={nonzero_q[2:0], |slot_amount};
-    match0<=slot_key==key_q[3];
-    match1<={match1[0],slot_key==key_q[2]};
-    match2<={match2[1:0],slot_key==key_q[1]};
-    match3<={match3[1:0],slot_key==key_q[0]};
+    match3<=slot_key==key_q[2];
+    match2<={match2[0],slot_key==key_q[1]};
+    match1<={match1[0],slot_key==key_q[0]};
     if (reset) valid_q<='0;
-    else valid_q<={valid_q[2:0],slot_valid};
+    else valid_q<={valid_q[1:0],slot_valid};
   end
 
-  // Each age match above was compared at that request's input edge, before
-  // the affected optional records' arithmetic/acceptance need be known.
-  // Register the subtract result unconditionally as Tx data; enable only
-  // actual positive successful modifications. A failed slot forwards no
-  // dirty candidate; it does not write a separately muxed old word.
   reg tx_en=0;
   reg [A-1:0] tx_key;
   reg [W-1:0] tx_data;
-  wire r1_new=tx_en&&match1[1];
-  wire r2_new=tx_en&&match2[2];
-  // Ready for the NEXT arithmetic interval, same edge as Tx record.
   reg latest=0;
-  wire rd_request=valid_q[0]&&nonzero_q[0]&&!reset;
-  wire bank_collision=rd_request&&tx_en&&match0;
+
+  // This is a real pre-acceptance path from the synchronous producer and
+  // the previous write record to the bank; it must be timed, not waived.
+  wire physical_wr=tx_en&&!reset;
+  wire rd_request=slot_valid&&!reset;
+  wire bank_collision=physical_wr&&(slot_key==tx_key);
   wire physical_rd=rd_request&&(!SUPPRESS||!bank_collision);
-  wire [A-1:0] rd_key=key_q[0];
+  wire [A-1:0] rd_key=slot_key;
   wire [W-1:0] raw;
   ca_slot_outreg_bank_ccu #(.W(W),.A(A),.INIT_BASE(INIT_BASE),.XCOLL(XCOLL)) state_bank(
-    clk,physical_rd,tx_en,rd_key,tx_key,tx_data,raw
+    clk,physical_rd,physical_wr,rd_key,tx_key,tx_data,raw
   );
 
-  reg r0_hit,r1_hit;
-  reg [W-1:0] r0_word,r1_word,base;
+  // On entry to e0 the write belongs to i-4, e1 to i-3, and e2 to i-2.
+  // Already-published i-1 reaches the fused arithmetic from e2 to e3.
+  wire w1_new=tx_en&&match3;
+  wire w2_new=tx_en&&match2[1];
+  reg w0_hit,w1_hit;
+  reg [W-1:0] w0_word,w1_word,base;
   always @(posedge clk) begin
-    // For slot i, physical i-4 write may collide at its R=i+1. At i+2,
-    // W(i-3) is the next overriding record. At i+3 raw still belongs to i
-    // before the output register accepts its successor; apply W(i-2).
-    r0_word<=tx_data;
-    r1_word<=r1_new ? tx_data : r0_word;
-    base<=r2_new ? tx_data : (r1_hit ? r1_word : raw);
-    if (reset) begin r0_hit<=0; r1_hit<=0; end
-    else begin
-      r0_hit<=bank_collision;
-      r1_hit<=r1_new||r0_hit;
-    end
+    w0_word<=tx_data;
+    w1_word<=w1_new ? tx_data : w0_word;
+    base<=w2_new ? tx_data : (w1_hit ? w1_word : raw);
+    if (reset) begin w0_hit<=0; w1_hit<=0; end
+    else begin w0_hit<=bank_collision; w1_hit<=w1_new||w0_hit; end
   end
-  `ifndef SYNTHESIS
-  // Only for independent and pre-edge functional observation.
-  wire [W-1:0] sword=latest ? tx_data : base;
-  `endif
+
   wire [W-1:0] difference;
   wire no_borrow;
   ca_selected_subtract_ccu2c #(.W(W)) arithmetic(
-    latest,amount_q[3],base,tx_data,difference,no_borrow
+    latest,amount_q[2],base,tx_data,difference,no_borrow
   );
-  wire accepted=!nonzero_q[3]||no_borrow;
-  wire write_effect=valid_q[3]&&nonzero_q[3]&&no_borrow;
+  // All valid slots have an exact balance, even x=0. If no-op writes
+  // are elided, qualify only the final write, not the EBR setup path.
+  wire accepted=no_borrow;
+  wire write_effect=valid_q[2]&&no_borrow&&(|amount_q[2]);
   always @(posedge clk) begin
     if (reset) begin tx_en<=0; latest<=0; end
     else begin
       tx_en<=write_effect;
-      latest<=write_effect&&match3[2];
+      latest<=write_effect&&match1[1];
     end
-    tx_key<=key_q[3];
+    tx_key<=key_q[2];
     tx_data<=difference;
   end
 
-  reg [0:0] vout,bout;
+  reg [0:0] outv,outb;
   always @(posedge clk) begin
-    if (reset) begin vout<='0; bout<='0; end
+    if (reset) begin outv<='0; outb<='0; end
     else begin
-      vout[0]<=valid_q[3];
-      bout[0]<=valid_q[3]&&accepted;
+      outv[0]<=valid_q[2]; outb[0]<=valid_q[2]&&accepted;
     end
   end
-  assign result_valid=vout[0];
-  assign result=bout[0];
+  assign result_valid=outv[0];
+  assign result=outb[0];
 endmodule
