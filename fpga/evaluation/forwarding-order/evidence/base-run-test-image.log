@@ -1,0 +1,2 @@
+PASS: 24582 no-poke slots, all 8192 custom initial rows accepted exactly, immediate overdraw rejected, zero accepted; all final balances exact.
+<WORK>/adopted-224a6c5/fpga/test/tb-initial-image.sv:28: $finish called at 245836000 (1ps)

@@ -1,0 +1,3 @@
+Independent age-three accepted-zero key matches avoiding reads=870
+PASS W=64 A=13 slots=20332 valid=19665 accept=9752 reject=9913 reads=16511 writes=4924 collisions=2284 adj_dirty=3131 adj_reject=3118 zero=4828 zero_reads=4121 zero_writes=0 rows=8192
+<WORK>/adopted-224a6c5/fpga/test/tb-conditional-update.sv:168: $finish called at 203336000 (1ps)

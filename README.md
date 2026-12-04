@@ -26,6 +26,8 @@ snapshot. A zero debit succeeds without a physical write.
 - [Refinement argument](research/single-slot.md): schedule, forwarding invariant, and proof scope.
 - [Implementation and reproduction](fpga/README.md): RTL, simulation, formal checks, and pinned tools.
 - [Placement results](fpga/measurements/README.md): paired seeds, critical paths, and raw data.
+- [Forwarding-order evaluation](fpga/evaluation/forwarding-order/README.md): matched select-before-update control and reproducible results.
+- [Interlock model](fpga/evaluation/interlock-model/README.md): offered-to-result wait without forwarding; not a matched timing competitor.
 
 ## Operation
 
