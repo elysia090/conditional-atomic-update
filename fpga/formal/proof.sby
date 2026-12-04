@@ -1,0 +1,14 @@
+[options]
+mode prove
+depth 8
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read_verilog -formal proof-model.v proof.v
+prep -top proof
+
+[files]
+proof-model.v
+proof.v

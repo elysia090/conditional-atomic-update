@@ -1,0 +1,10 @@
+trace,requests,accepted,stall_cycles,admit_rate,first_result_cycles,median_offer_to_result_cycles,p99_offer_to_result_cycles,max_offer_to_result_cycles,end_inflight_lag_cycles,max_queue
+"64 all success, same key",64,64,189,0.25,2,96.5,191,191,189,48
+"64 all reject, same key",64,0,126,0.3333333333333333,2,65.0,128,128,126,42
+"64 success/reject alternating, same key",64,32,158,0.2850678733031674,2,81.0,160,160,158,45
+"64 success/zero alternating, same key",64,64,62,0.504,2,33.0,64,64,62,32
+"256 success, 2-key round-robin",256,256,254,0.5009823182711198,2,129.0,254,256,254,128
+"256 success, 3-key round-robin",256,256,85,0.75,2,44.0,86,87,85,64
+"256 success, 4-key round-robin",256,256,0,1.0,2,2.0,2,2,0,0
+"65536 success, IID uniform 8192 keys",65536,65536,40,0.9993900114372856,2,25.0,42,42,40,40
+"65536 success, IID 90% designated hot key",65536,65536,170368,0.2778048604723128,2,85133.0,168673,170370,170368,47351
