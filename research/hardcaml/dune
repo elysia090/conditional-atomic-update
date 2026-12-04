@@ -1,0 +1,3 @@
+(executable
+ (name forwarded_sum)
+ (libraries hardcaml))

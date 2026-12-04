@@ -5,30 +5,29 @@ namespace ConditionalUpdate
 def update (s x : Nat) : Bool × Nat :=
   if x ≤ s then (true, s - x) else (false, s)
 
-theorem balance_identifiable (s t : Nat)
-    (h : ∀ x, (update s x).1 = (update t x).1) : s = t := by
-  have le1 : s ≤ t := by
-    by_cases hn : s ≤ t
-    · exact hn
-    · have bad := h s
-      simp [update, hn] at bad
-  have le2 : t ≤ s := by
-    by_cases hn : t ≤ s
-    · exact hn
-    · have bad := h t
-      simp [update, hn] at bad
-  exact Nat.le_antisymm le1 le2
+-- H is the complemented W-bit balance, with B = 2^W in the implementation.
+theorem complement_step (B s x : Nat) (hs : s < B) :
+    let H := B - 1 - s
+    (decide (H + x < B), if H + x < B then H + x else H) =
+      ((update s x).1, B - 1 - (update s x).2) := by
+  dsimp
+  by_cases accept : x ≤ s
+  · have fit : B - 1 - s + x < B := by omega
+    simp [update, accept, fit]
+    omega
+  · have overflow : ¬ (B - 1 - s + x < B) := by omega
+    simp [update, accept, overflow]
 
--- A representation cannot discard logical state by relocating storage to
--- a different stage: the entire physical encoding must be injective.
-theorem initial_encoding_injective {K R : Type} (encode : (K → Nat) → R)
-    (answer : R → K → Nat → Bool)
-    (exactness : ∀ m k x, answer (encode m) k x = (update (m k) x).1)
-    {m n : K → Nat} (e : encode m = encode n) : m = n := by
-  funext k
-  apply balance_identifiable
-  intro x
-  rw [← exactness m, ← exactness n, e]
+theorem accepted_zero (s : Nat) : update s 0 = (true, s) := by
+  simp [update]
+
+-- The evaluated branches are alternatives for the same forwarded operand.
+-- Moving the selector changes dependency placement, not the update.
+theorem select_before_or_after {S T : Type} (eval : S → T)
+    (hot : Bool) (latest cold : S) :
+    eval (if hot then latest else cold) =
+      (if hot then eval latest else eval cold) := by
+  cases hot <;> rfl
 
 def applyOne {K R : Type} [DecidableEq K] (mem : K → R) (w : K × R) :
     K → R := fun k => if k = w.1 then w.2 else mem k

@@ -62,14 +62,23 @@ for i in range(65):
  reglines.append(f'''TRELLIS_FF #(.REGSET("{regset}"),.LSRMODE("{mode}"),.CEMUX("1"),.SRMODE("{sr}"),.GSR("{gsr}")) r{i}(.CLK(clk),.DI({d}),.M({m}),.LSR({s}),.Q({'observed['+str(i)+']' if i<64 else 'answer'}),.CE(1'b1));''')
 cebit=get(bit(rows[0],'CEB'));webit=get(bit(rows[0],'WEA'))
 if mut=='ce':cebit='~'+cebit
-s='module packed_miter('+','.join(ports)+');\nwire [63:0] observed;wire answer;\n'+'\n'.join(logic+reglines)+'''
+# The reference always selects the logical prestate before doing one addition.
+# The optional generated module is also exercised by the end-to-end W64 oracle.
+hardcaml = os.environ.get('CA_HARDCAML_REF')
+reference = Path(hardcaml).read_text() + '\n' if hardcaml else ''
+sum_expr = (
+ 'forwarded_sum ref_sum (.raw(raw),.older(older),.prior(prior),.amount(amount),.have(have),.hot(hot),.sum(expected_sum));'
+ if hardcaml else
+ "assign expected_sum = {1'b0,(hot?prior:(have?older:raw))}+{1'b0,amount};"
+)
+s=reference+'module packed_miter('+','.join(ports)+');\nwire [63:0] observed;wire answer;\n'+'\n'.join(logic+reglines)+'''
 wire hot=eq && oldok;
-wire [64:0] cold_sum={1'b0,(have?older:raw)}+{1'b0,amount};
-wire [64:0] hot_sum={1'b0,prior}+{1'b0,amount};
+wire [64:0] expected_sum;
+'''+sum_expr+'''
 reg [63:0] expected_reg; reg expected_answer;
 always @(posedge clk) begin
- expected_reg<=hot?hot_sum[63:0]:cold_sum[63:0];
- expected_answer<=!reset && valid && !(hot ? hot_sum[64] : cold_sum[64]);
+ expected_reg<=expected_sum[63:0];
+ expected_answer<=!reset && valid && !expected_sum[64];
 end
 wire actual_read='''+cebit+''';wire actual_write='''+webit+''';
 wire read_ok = (actual_read == (req && !reset && !(oldok && key==prevkey)));

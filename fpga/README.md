@@ -17,9 +17,52 @@ same-address read suppression, including accepted zero debits.
 | Functional and physical checks | [Test benches](test/), [formal checks](formal/), and [what the checks establish](#what-the-checks-establish). |
 | Timing and area | [Post-route evidence](#post-route-evidence). |
 
+## Review reproduction
+
+A clean source checkout is sufficient. The full review run needs Linux
+x86-64, Python 3, standard shell utilities (including `patch`), and the
+[pinned FPGA suite](#reproduce) on disk. No board or privileged installation
+is needed. The abstract proof alone needs only Lean:
+
+```sh
+lean research/Contract.lean
+```
+
+Use Lean 4.27.0 (see [lean-toolchain](../lean-toolchain)). For the full
+run, build the reference with OCaml 5.3.0, Dune 3.20.2, and Hardcaml
+v0.17.1, for example in a user-local opam switch:
+
+```sh
+opam switch create ca-review ocaml-base-compiler.5.3.0
+opam install --switch ca-review dune.3.20.2 hardcaml.v0.17.1
+OSS_CAD_BIN=/absolute/path/to/oss-cad-suite/bin
+RUN="$PWD/review-seed6"        # must not exist
+opam exec --switch ca-review -- ./reproduce.sh "$OSS_CAD_BIN" "$RUN"
+```
+
+The entry defaults to seed 6 and honors `SEEDS`. The [Hardcaml source](../research/hardcaml/forwarded_sum.ml)
+generates one reference sum from the newest forwarded operand. For W64
+the existing trace uses it on the sequential reference row, cross-checks
+plain unsigned comparison/subtraction on every slot, and checks the same
+adopted RTL through response, physical writes, and drain. The placed check
+uses the same generated module with both forwarding alternatives, and
+must still reject all three mutations.
+
+A successful default run checks 20,332 slots each at W64 and W9, rejects
+the three placed mutations, reports `DONE (PASS)` for RTL induction,
+and verifies 65/65 serialized FF configurations. The seed 6 report
+(`RUN/seed6.report.json`) gives about 184.60 MHz. Missing the requested
+250 MHz is expected, not a failing correctness check. Logs and generated
+artifacts remain under `RUN`.
+
+Hardcaml generates an oracle, not the production design. The odd-width
+simulation, watched-row induction, and routing still use the existing
+SystemVerilog and ECP5 tools. There is no Hardcaml layout or timing claim.
+
 ## Reproduce
 
-Use OSS CAD Suite 2026-12-01 for Linux x86-64 (archive SHA-256
+Use [OSS CAD Suite 2026-12-01 for Linux x86-64](https://github.com/YosysHQ/oss-cad-suite-build/releases/expanded_assets/2026-12-01)
+(`oss-cad-suite-linux-x64-20261201.tgz`, archive SHA-256
 `0c8a46ef2026f4672916534f2c417c55eb378988ad5961bb01b9c09ff7c1bb93`),
 with Yosys 0.71+164 and nextpnr-ecp5 0.11.1-144-g2b232794. From the
 repository root:
@@ -81,7 +124,11 @@ The RTL proof and physical checks do not establish silicon timing.
 
 ## Post-route evidence
 
-See the [placement report and raw CSV](measurements/README.md) for the
-36 paired routes, device and timing model, regressions, and resource
-counts. The comparisons are post-route static estimates, not board
-measurements or a hardware frequency guarantee.
+The default review run is not either published timing study. For the
+full 36-seed placement comparison, use the two immutable revisions and
+commands in [the placement report](measurements/README.md). For the
+separate six-pair forwarding-order comparison, use [its reproduction
+kit](evaluation/forwarding-order/README.md#reproduce) and the specified
+immutable 224a6c5 reference. The archived timing data and inputs are
+unchanged. These are post-route static estimates, not board measurements
+or hardware speed guarantees.

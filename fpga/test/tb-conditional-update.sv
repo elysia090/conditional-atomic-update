@@ -18,6 +18,13 @@ module tb_conditional_update_l2;
   );
 
   reg [W-1:0] oracle[0:N-1];
+`ifdef CA_HARDCAML_TRACE
+  wire [64:0] oracle_sum;
+  forwarded_sum reference_step(
+    .raw(~oracle[slot_key]),.older(64'b0),.prior(64'b0),
+    .amount(slot_amount),.have(1'b0),.hot(1'b0),.sum(oracle_sum)
+  );
+`endif
   reg [W-1:0] expected_data[0:M-1];
   reg [A-1:0] expected_key[0:M-1];
   bit expected_valid[0:M-1], expected_ok[0:M-1], expected_write[0:M-1], expected_zero[0:M-1];
@@ -41,9 +48,19 @@ module tb_conditional_update_l2;
       slot_valid=v; slot_key=k; slot_amount=x;
       before_row=oracle[k];
       expected_key[i]=k; expected_valid[i]=v; expected_zero[i]=x==0;
+`ifdef CA_HARDCAML_TRACE
+      // Validate the generated step against unsigned sequential arithmetic,
+      // then use it for the unchanged timed response/write/drain monitors.
+      #1;
+      if (oracle_sum[64] !== (before_row<x) || ~oracle_sum[63:0] !== (before_row-x))
+        $fatal(1,"Hardcaml reference differs at slot %0d",i);
+      expected_ok[i]=v&&!oracle_sum[64];
+      expected_data[i]=~oracle_sum[63:0];
+`else
       expected_ok[i]=v&&(before_row>=x);
-      expected_write[i]=expected_ok[i]&&(x!=0);
       expected_data[i]=before_row-x;
+`endif
+      expected_write[i]=expected_ok[i]&&(x!=0);
       if (expected_write[i]) oracle[k]=expected_data[i];
       if (v) begin
         n_valid=n_valid+1;
@@ -162,6 +179,9 @@ module tb_conditional_update_l2;
     if (n_zero_read==0||n_zero_write!=0)
       $fatal(1,"incomplete zero activity check");
     if(n_zero_snapshot==0)$fatal(1,"missing zero snapshot cases");
+`ifdef CA_HARDCAML_TRACE
+    $display("PASS Hardcaml sequential step checked on all %0d slots",i);
+`endif
     $display("Independent age-three accepted-zero key matches avoiding reads=%0d",n_zero_snapshot);
     $display("PASS W=%0d A=%0d slots=%0d valid=%0d accept=%0d reject=%0d reads=%0d writes=%0d collisions=%0d adj_dirty=%0d adj_reject=%0d zero=%0d zero_reads=%0d zero_writes=%0d rows=%0d",
              W,A,i,n_valid,n_accept,n_reject,n_read,n_write,n_collision,n_adj_dirty,n_adj_reject,n_zero,n_zero_read,n_zero_write,N);
