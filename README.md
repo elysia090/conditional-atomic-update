@@ -1,25 +1,37 @@
 # Fully Pipelined Conditional Atomic Update
 
-## Current implementation
+A keyed conditional debit that accepts one request every clock and returns
+its result exactly two clocks later. The same guarantee holds when every
+request targets the same key. There are no stalls, retries, or reordering.
 
-The ECP5 core accepts one request per clock and returns the result two clocks
-later. The tested configuration has 8,192 independent 64-bit balances,
-one read port and one write port. The adopted floorplan reports
-185.24 MHz and a 10.797 ns two-clock response at the median frequency
-over 36 matched routes. These are out-of-context post-route estimates,
-not board measurements. No sampled route reached 200 MHz.
+## ECP5 implementation
 
-- [Refinement argument](research/single-slot.md): which state each request sees and why collisions are excluded.
-- [FPGA implementation and checks](fpga/README.md): RTL entry point, build commands, and proof scope.
-- [Placement measurements](fpga/measurements/README.md): comparison conditions, results, and per-seed data.
+| Property | Result |
+| --- | --- |
+| State | 8,192 balances, 64 bits each |
+| Memory | One physical read port and one write port, using 32 embedded RAM blocks |
+| Initiation interval / response | 1 clock / 2 clocks |
+| Logic | 117 logic LUT4s, 154 carry cells (271 packed COMB total), 449 fabric FFs, no DSPs |
+| Median over 36 placement seeds | 185.24 MHz, 185.24 million updates/s, 10.797 ns response |
+| Sampled frequency range | 180.96–187.34 MHz |
 
-## Research question
+Timing comes from out-of-context post-route analysis of an ECP5-25,
+speed grade −6. It is not a board measurement.
 
-Can a hardware architecture sustain one conditional atomic update per clock cycle for arbitrary dependencies, while shortening the state-update feedback path relative to a conventional implementation without prohibitive hardware cost?
+Each request sees the newest successful update to its key, including
+updates that have yet to reach RAM. If a physical write to that row would
+coincide with the read, the core suppresses the read and uses the forwarded
+snapshot. A zero debit succeeds without a physical write.
+
+- [Refinement argument](research/single-slot.md): schedule, forwarding invariant, and proof scope.
+- [Implementation and reproduction](fpga/README.md): RTL, simulation, formal checks, and pinned tools.
+- [Placement results](fpga/measurements/README.md): paired seeds, critical paths, and raw data.
 
 ## Operation
 
-A request carries a valid key and an unsigned amount. It subtracts the amount from the keyed state if sufficient state remains, and returns whether the subtraction took place. Otherwise it leaves the state unchanged.
+A request names a key and an unsigned amount. It succeeds when the balance
+is at least that amount, subtracts it, and returns true. Otherwise it
+returns false and leaves the balance unchanged.
 
 ~~~ocaml
 let update key amount =
@@ -31,11 +43,12 @@ let update key amount =
     false
 ~~~
 
-Back-to-back requests may target the same key indefinitely. Each must observe the result of every earlier accepted request to that key, even when requests arrive faster than earlier results are returned. An amount of zero succeeds and leaves the state value unchanged.
-
 ## Formal specification
 
-Fix a finite key set $K$ and finite widths for the unsigned states and amounts. Compare their numerical values even if the widths differ. Let $M_t$ be the sequential state after processing the first $t$ requests, beginning at an arbitrary initial state $M_0$. For request $(k_t,x_t)$ accepted in cycle $t$:
+Let $K$ be a finite key set and let the unsigned balances and amounts have
+fixed widths, which need not match. Compare their numerical values.
+Starting from an arbitrary initial state $M_0$, let $M_t$ be the state after
+the first $t$ sequential updates. For request $(k_t,x_t)$ accepted in cycle $t$:
 
 $$
 b_t = \mathbf{1}\{M_t[k_t] \ge x_t\}.
@@ -51,7 +64,10 @@ M_t[k] & \text{otherwise}.
 \end{cases}
 $$
 
-For a fixed integer latency $L$, the output in cycle $t+L$ must be $y_{t+L}=b_t$. Both the result sequence and the logical state must match the sequential reference for every finite prefix of every stream. The physical representation of the state need not be the same as in the reference.
+For fixed integer latency $L$, the result in cycle $t+L$ must be
+$y_{t+L}=b_t$. The result sequence and logical state must match the
+sequential reference for every finite prefix of every stream. The physical
+state may use a different representation.
 
 ## Hard constraints
 
@@ -69,10 +85,23 @@ For a fixed integer latency $L$, the output in cycle $t+L$ must be $y_{t+L}=b_t$
 
 All requests are valid and the output consumer is always ready. There is no assumed limit on the number of consecutive successful or failed requests to a key.
 
-## Evaluation
+## Research objective
 
-- **Correctness:** establish an invariant or equivalent refinement argument for arbitrary stream length and initial state. Check same-key sequences that mix success and failure, zero amounts, exact depletion, maximum-width values, and interleaved keys.
-- **Feedback timing:** identify the state representation, the state-dependent work that must finish in one cycle, and the recurrence that supplies the next same-key request. Compare with a conventional implementation using the same widths, memory assumptions, target, and timing methodology. An optimized conditional subtract with a borrow or compare and same-key forwarding is a useful baseline.
-- **Costs and scaling:** report the feedback critical path, achievable clock frequency, initiation interval, end-to-end latency, and hardware resources. Vary state width and key capacity; count any added storage, ports, arithmetic, and selection logic.
+The general question is how much of the state-dependent work must remain
+on the one-cycle feedback path. A candidate should keep the contract
+above and shorten that path relative to a comparable design without
+unreasonable hardware cost.
 
-Delaying outputs or inserting pipeline registers without reducing the state-update feedback path does not meet the optimization objective. No algorithm, implementation language, verification method, hardware target, or clock frequency is prescribed.
+- **Correctness:** prove refinement for arbitrary initial state and stream
+  length. Exercise repeated keys, success and failure, zero, exact depletion,
+  maximum-width values, and interleaved keys.
+- **Feedback:** identify the state that crosses each cycle and the work it
+  depends on. Compare against conditional subtraction with same-key
+  forwarding at the same widths, capacity, target, and timing conditions.
+- **Cost:** report clock frequency, response latency, throughput, and area.
+  Count memory ports and any added storage, arithmetic, or selection logic
+  when varying width and capacity.
+
+Adding output delay alone does not shorten the feedback path. The
+research question is independent of the FPGA, implementation language,
+proof method, and target frequency.
