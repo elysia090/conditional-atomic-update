@@ -6,13 +6,17 @@ export ECP5_MODELS=$(cd "$bin/../share/yosys/ecp5" && pwd)
 export ECP5_BITS_DB=$(cd "$bin/../share/trellis/database/ECP5/tiledata/PLC2" && pwd)/bits.db
 export PATH="$bin:$PATH"
 mkdir "$run/verify";cd "$run/verify"
+mutation_route=
 for n in ${SEEDS:-1 2 3 4 5 6 7 8 9 10 11 12};do
- python3 -B "$src/formal/check-routed.py" "$run/seed$n.routed.json" miter.v
+ route="$run/seed$n.routed.json"
+ python3 -B "$src/formal/check-routed.py" "$route" miter.v
  yosys -Q -T -l "seed$n.sat.log" -p 'read_verilog -sv formal_models.v miter.v; prep -top packed_miter -flatten; sat -seq 2 -prove-skip 1 -prove match 1 -verify' >/dev/null
  grep 'SAT proof finished - no model found: SUCCESS!' "seed$n.sat.log"
+ if [ -z "$mutation_route" ]; then mutation_route=$route; fi
 done
+[ -n "$mutation_route" ] || { echo "SEEDS contains no seeds" >&2; exit 2; }
 for mut in mode pin ce;do
- python3 -B "$src/formal/check-routed.py" "$run/seed1.routed.json" miter.v "$mut"
+ python3 -B "$src/formal/check-routed.py" "$mutation_route" miter.v "$mut"
  yosys -Q -T -l "$mut.sat.log" -p 'read_verilog -sv formal_models.v miter.v; prep -top packed_miter -flatten; sat -seq 2 -prove-skip 1 -prove match 1' >/dev/null
  grep 'SAT proof finished - model found: FAIL!' "$mut.sat.log" >/dev/null
  echo "Rejected mutation: $mut"
