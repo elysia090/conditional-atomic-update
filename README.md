@@ -1,5 +1,18 @@
 # Fully Pipelined Conditional Atomic Update
 
+## Current implementation
+
+The ECP5 core accepts one request per clock and returns the result two clocks
+later. The tested configuration has 8,192 independent 64-bit balances,
+one read port and one write port. The adopted floorplan reports
+185.24 MHz and a 10.797 ns two-clock response at the median frequency
+over 36 matched routes. These are out-of-context post-route estimates,
+not board measurements. No sampled route reached 200 MHz.
+
+- [Refinement argument](research/single-slot.md): which state each request sees and why collisions are excluded.
+- [FPGA implementation and checks](fpga/README.md): RTL entry point, build commands, and proof scope.
+- [Placement measurements](fpga/measurements/README.md): comparison conditions, results, and per-seed data.
+
 ## Research question
 
 Can a hardware architecture sustain one conditional atomic update per clock cycle for arbitrary dependencies, while shortening the state-update feedback path relative to a conventional implementation without prohibitive hardware cost?
@@ -63,15 +76,3 @@ All requests are valid and the output consumer is always ready. There is no assu
 - **Costs and scaling:** report the feedback critical path, achievable clock frequency, initiation interval, end-to-end latency, and hardware resources. Vary state width and key capacity; count any added storage, ports, arithmetic, and selection logic.
 
 Delaying outputs or inserting pipeline registers without reducing the state-update feedback path does not meet the optimization objective. No algorithm, implementation language, verification method, hardware target, or clock frequency is prescribed.
-
-## Current implementation
-
-The sole implementation is the [two-clock ECP5 conditional updater](fpga/README.md).
-It accepts one request per clock and uses 32 ECP5 EBRs for 8,192
-independent 64-bit balances. The [refinement argument](research/single-slot.md)
-and the executable formal checks separate logical correctness from physical
-timing. Changing only placement cut the modelled two-clock response from
-11.042 to 10.850 ns at the median frequency on 12 fresh matched seeds.
-Across all 36 seeds the new median is 185.24 MHz (10.797 ns), with 271
-packed combinational cells, 449 fabric FFs, 32 EBRs and no DSPs. No run
-reached 200 MHz. These are post-route estimates, not board measurements.

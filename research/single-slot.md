@@ -1,5 +1,8 @@
 # Two-clock refinement
 
+This argument connects the [sequential contract](../README.md#formal-specification)
+to the [ECP5 implementation](../fpga/README.md).
+
 Let a request be accepted at edge i. A logical successful debit changes
 the balance at that request's sequence position, while the physical RAM
 write (if any) occurs at edge i+3. The physical representation is
@@ -40,11 +43,11 @@ effects to the sequential prestate, the response at i+2 and the actual
 write at i+3. Provable for every watched key, this yields the full
 memory result; no stream bound or limited key subset is assumed. This is
 a proof of the RTL/memory-interface model, not of silicon timing or
-arbitrary midstream reset semantics. The separate placed-netlist checks
-test the RAM guard and registered selection under the vendor logic
-models, and pack/unpack checks the encoded register mode.
+arbitrary midstream reset semantics. The [FPGA checks](../fpga/README.md#what-the-checks-establish) separately
+verify the placed RAM guard and branch selection under the ECP5 models,
+and verify the serialized register settings.
 
-The earlier [Lean contract](Contract.lean) states abstract conditional
-update and forwarding properties. The executable FPGA proof depends on
-the mechanically instrumented production RTL, not on treating the
-abstract Lean lemmas as a direct hardware proof.
+The [Lean contract](Contract.lean) proves abstract update and forwarding
+properties. Run `lean research/Contract.lean` from the repository root
+with Lean 4. The FPGA induction uses the instrumented production RTL
+and is a separate check.
