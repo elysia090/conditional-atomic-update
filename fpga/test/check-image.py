@@ -1,24 +1,70 @@
-"""Compare all 524,288 live DP16KD INITVAL bits to an ordinary public balance image."""
-import json
-from pathlib import Path
-import sys
+"""Check the public initial image against all live bits of the generated ECP5 RAM."""
 
-packed = json.loads(Path(sys.argv[1]).read_text())["modules"]["ca_stripe_ingress"]["cells"]
-rows = [int(s, 16) for s in Path(sys.argv[2]).read_text().splitlines()]
-assert len(rows) == 8192 and all(0 <= s < 2**64 for s in rows)
-planes = [packed[f"core.b[0].unit.store.mem.0.{p}"]["parameters"] for p in range(32)]
-for k, row in enumerate(rows):
-    # One physical 18-bit EBR row contains eight 2-bit words separated by parity
-    # at bit 8; INITVAL packs 16 such rows in slots of 20 bits. Parity is not read.
-    tag = f"INITVAL_{k // 128:02X}"
-    lane = k % 8
-    pos = 20 * ((k // 8) % 16) + 2 * lane + (lane >= 4)
-    reconstructed = 0
-    for p, plane in enumerate(planes):
-        bits = plane[tag]
-        assert len(bits) == 320
-        fragment = bits[len(bits)-pos-2:len(bits)-pos]
-        assert all(x in "01" for x in fragment), (p, k)
-        reconstructed |= int(fragment, 2) << (2 * p)
-    assert reconstructed == (2**64 - 1) ^ row, (k, reconstructed, row)
-print("PASS: all 8192×64 live bits across 32 packed DP16KD match the complemented public balance image.")
+import json
+import re
+import sys
+from pathlib import Path
+
+WIDTH, KEYS = 64, 8192
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def main(packed_path, image_path):
+    top = json.loads(Path(packed_path).read_text())["modules"]["ca_stripe_ingress"]
+    rows = Path(image_path).read_text().splitlines()
+    require(len(rows) == KEYS and all(re.fullmatch(r"[0-9a-fA-F]{16}", row) for row in rows),
+            "expected 8,192 16-digit hexadecimal balances")
+    expected = {f"ram_{plane}" for plane in range(WIDTH // 2)}
+    cells = top["cells"]
+    require({name for name, cell in cells.items() if cell["type"] == "DP16KD"} == expected,
+            "expected precisely the 32 generated RAM planes")
+    latest = top["netnames"]["latest"]["bits"]
+    raw = top["netnames"]["raw"]["bits"]
+    require(len(latest) == len(set(latest)) == len(raw) == len(set(raw)) == WIDTH,
+            "each physical read and write lane must be distinct")
+    clk = top["ports"]["clk"]["bits"]
+
+    init = []
+    modes = {"REGMODE_A": "NOREG", "REGMODE_B": "OUTREG",
+             "WRITEMODE_A": "NORMAL", "WRITEMODE_B": "NORMAL", "GSR": "DISABLED"}
+    for plane in range(WIDTH // 2):
+        name = f"ram_{plane}"
+        params, pins = (cells[name][field] for field in ("parameters", "connections"))
+        require(all(params[key] == mode for key, mode in modes.items())
+                and int(params["DATA_WIDTH_A"], 2) == int(params["DATA_WIDTH_B"], 2) == 2,
+                f"{name}: expected width-2 NORMAL with B OUTREG")
+        require(pins["CLKA"] == pins["CLKB"] == clk and pins["WEB"] == ["0"]
+                and pins["OCEB"] == ["1"] and pins["RSTB"] == ["0"],
+                f"{name}: unexpected read/write port configuration")
+        for lane in (0, 1):
+            bit = 2 * plane + lane
+            require(pins[f"DOB{lane}"] == [raw[bit]]
+                    and pins[f"DIA{lane}"] == [latest[bit]]
+                    == cells[f"state_q_{bit}"]["connections"]["Q"],
+                    f"{name}: incorrect logical bit at data lane {lane}")
+        words = [params[f"INITVAL_{tag:02X}"] for tag in range(64)]
+        require(all(re.fullmatch(r"[01]{320}", word) for word in words),
+                f"{name}: malformed INITVAL")
+        init.append([int(word, 2) for word in words])
+
+    for key, row in enumerate(rows):
+        # A physical row has eight x2 values, separated by parity at bit 8.
+        # Each INITVAL holds 16 such 18-bit rows in 20-bit records.
+        tag, offset = divmod(key, 128)
+        word, lane = divmod(offset, 8)
+        shift = 20 * word + 2 * lane + (lane >= 4)
+        physical = sum(((plane[tag] >> shift) & 3) << (2 * i) for i, plane in enumerate(init))
+        require(physical == ((1 << WIDTH) - 1) ^ int(row, 16),
+                f"initial balance at key {key} differs: physical value {physical:016x}")
+
+    print("PASS: all 524,288 live bits in 32 width-2 NORMAL/OUTREG EBRs match the complemented image.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(f"usage: {sys.argv[0]} PACKED_JSON INITIAL_BALANCES")
+    main(*sys.argv[1:])

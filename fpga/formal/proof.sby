@@ -1,12 +1,14 @@
 [options]
 mode prove
-depth 12
+depth 8
+
 [engines]
 smtbmc bitwuzla
+
 [script]
-read_verilog -defer -formal -sv -DSYNTHESIS formal_models.v proofview.sv proof.sv
+read_verilog -formal proof-model.v proof.v
 prep -top proof
+
 [files]
-formal_models.v
-proofview.sv
-proof.sv
+proof-model.v
+proof.v

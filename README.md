@@ -1,63 +1,49 @@
-# Fully Pipelined Conditional Atomic Update
+# Fully pipelined conditional atomic update
 
-A keyed conditional debit that accepts one request per clock and returns
-its result two clocks later, even for an uninterrupted stream to the same
-key. It uses one physical RAM read port and one write port, with no stalls,
-reordering, retries, or same-row read/write dependency.
+For each request (key, amount), subtract from the newest balance if it
+covers the amount; otherwise leave it unchanged. The core accepts one
+request every clock and returns the result two clocks later, even when
+every request targets the same key. No stalls, reordering or replay.
 
-## Formal specification
+The reference is sequential execution over arbitrary initial balances.
+An accepted zero succeeds without a write. Reset discards uncommitted
+requests, keeps RAM, and suppresses traffic while asserted.
 
-A request at cycle t names a key k and an unsigned amount x. If the newest
-logical balance s for k satisfies x ≤ s, return true and replace s by
-s − x. Otherwise return false and leave the balance unchanged. Other
-keys are unchanged. The response at t+2 must match this sequential rule
-for every initial memory and every finite prefix of every input stream.
-Balance and amount widths are fixed but need not match in the abstract
-contract; the evaluated core uses 64-bit balances and amounts, and 13-bit
-keys. The single-clock interface assumes an always-ready output. An accepted
-zero leaves the row unchanged and never
-issues a physical write.
+## Method
 
-The [two-clock refinement](research/single-slot.md) gives the forwarding
-invariant. The [Lean laws](research/Contract.lean) establish abstract
-replay, the complemented arithmetic, and the equivalence of choosing the
-prestate before or after arithmetic. [RTL induction and placed-cone
-checks](fpga/README.md#what-the-checks-establish) are separate evidence.
+A standard read–modify–write pipeline selects the newest forwarded state
+and then evaluates the update. Here the cold and immediate-predecessor
+alternatives are evaluated independently; one late select captures the
+corresponding flag and next state. Both constructions use the same
+forwarding invariant and the same number of response clocks.
+
+[The two-clock argument](research/single-slot.md) derives the schedule
+and states which circuit choices the proof forces. The
+[FPGA comparison](fpga/evaluation/forwarding-order/README.md) distinguishes
+the ordinary implementation, a strong native select-first control and
+the proposed method. A separately optimized six-pair control shows
+**+15.66% median estimated Fmax** for the proposed order. This is a
+whole-design ECP5 comparison, not a silicon measurement or an isolated
+feedback-delay bound.
 
 ## Reproduce
 
-With Lean 4.27.0 and the pinned OCaml and FPGA toolchains available:
+Use [Lean 4.27.0](lean-toolchain), OCaml 5.3.0, Dune 3.20.2,
+Hardcaml v0.17.1 and [OSS CAD Suite 2026-12-01](https://github.com/YosysHQ/oss-cad-suite-build/releases/expanded_assets/2026-12-01).
+The complete run needs Linux x86-64, Python 3, a C++ compiler and make.
+It requires no board or privileged installation.
 
 ~~~sh
-./reproduce.sh /absolute/path/to/oss-cad-suite/bin /absolute/path/to/new-run
+opam switch create ca-review ocaml-base-compiler.5.3.0
+opam install --switch ca-review dune.3.20.2 hardcaml.v0.17.1
+opam exec --switch ca-review -- ./reproduce.sh /path/to/oss-cad-suite/bin ./review-run
 ~~~
 
-This checks Lean, runs the existing W64 and odd-width traces on the
-adopted SystemVerilog, routes it, and runs the RTL induction and placed
-checks. [Hardcaml](fpga/README.md#review-reproduction) supplies the W64
-arithmetic reference for both the trace and the placed check. It does not
-supply the routed production core. The review run defaults to seed 6;
-the comparison kits below specify their own full seed lists.
+The run directory must not exist. The entry checks Lean, runs the exact
+generated design in simulation, proves the mapped and placed transitions,
+checks the temporal proof, audits timing and verifies serialized memory
+and register modes. Everything generated stays in the run directory.
 
-## ECP5 results
-
-The evaluated core holds 8,192 unsigned 64-bit balances in 32 embedded RAM
-blocks. It uses 117 logic LUT4s and 154 carry-mode halves (271 packed
-COMB), 449 fabric FFs, and no DSPs.
-
-| Evidence | Result |
-| --- | --- |
-| [Adopted placement, 36 seeds](fpga/measurements/README.md) | 185.24 MHz median; 10.797 ns two-clock response and 185.24 M updates/s |
-| [Forwarding order, six matched holdouts](fpga/evaluation/forwarding-order/README.md) | Compared with selecting the same forwarded state before the update: 158.607→183.443 MHz median (+15.66%, 6/6) |
-
-Both are whole-design out-of-context post-route estimates for ECP5-25
-−6. They are separate experiments, not board measurements or isolated
-feedback-delay bounds. The [interlock model](fpga/evaluation/interlock-model/README.md)
-is a wait-time comparison, not a physically matched alternative.
-
-## Research objective
-
-Reduce the state-dependent work on the feedback path without dropping the
-sequential guarantee. Compare the same forwarding, width, memory ports,
-clock target, and capacity. Report frequency, latency, throughput, and area;
-adding output delay by itself is not an improvement.
+[FPGA implementation and run outputs](fpga/README.md) explain the
+default route, the two-clock core boundary and the distinction between
+an OOC timing report and the offline bitstream check.

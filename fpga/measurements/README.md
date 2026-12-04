@@ -3,12 +3,11 @@
 These results are **out-of-context (OOC) post-route static timing
 estimates**, not board measurements. The target is ECP5-25/CABGA381,
 speed grade −6, with a 250 MHz timing constraint, a registered producer
-and no timing exceptions. The [build instructions](../README.md#reproduce)
-pin the toolchain.
+and no timing exceptions. The two immutable revisions below contain the exact build and tool pins for this study.
 
 ## Repeat the comparison
 
-Use the same [run and verification commands](../README.md#reproduce) on
+Use the run and verification commands from each fixed checkout on
 the [control (`2ef191a`)](https://github.com/elysia090/conditional-atomic-update/commit/2ef191a5fdb6835cdff8aeaddfad86034744727c)
 and [revised layout (`40c4ff1`)](https://github.com/elysia090/conditional-atomic-update/commit/40c4ff163c7c5c20f57251d5f9853740f8c7186b),
 with each revision's own floorplan and a separate run directory. Set
@@ -65,5 +64,5 @@ The earlier [three-clock design (`0c61d7e`)](https://github.com/elysia090/condit
 reported 168.28 MHz / 17.83 ns on seeds 1–6, with 335 packed COMB
 cells and 592 FFs. It is historical context, not the paired control.
 
-All 36 revised routes passed the [placed-cone checks](../README.md#what-the-checks-establish).
+All 36 revised routes passed the placed-cone checks in the fixed revised checkout.
 No result here is a board frequency guarantee or a general lower bound.

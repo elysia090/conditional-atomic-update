@@ -1,0 +1,10 @@
+(library
+ (name conditional)
+ (wrapped false)
+ (modules design ecp5 image)
+ (libraries base hardcaml))
+
+(executable
+ (name emit)
+ (modules emit)
+ (libraries conditional hardcaml))

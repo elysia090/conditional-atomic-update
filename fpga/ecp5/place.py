@@ -1,52 +1,19 @@
-import json, os, collections
+import json
+import re
 from nextpnrpy_ecp5 import STRENGTH_USER
-design=json.load(open('placement.json'))
-layout="compact_rams"
-names={n for n,c in ctx.cells}
-points=[]
-for bel in ctx.getBels():
-    if 'EBR' not in str(bel).split('/')[-1]: continue
-    p=ctx.getBelLocation(bel)
-    if p.x >= 33: points.append((p.x,p.y,bel))
-rows=collections.Counter(y for x,y,b in points)
-assert len(points)>=32 and len(rows)>=2
-ys=sorted(rows)
-options=[]
-for ya,yb in zip(ys,ys[1:]):
-    for cx in range(44,55):
-        row1=sorted((a for a in points if a[1]==ya),key=lambda a:(abs(a[0]-cx),a[0]))[:16]
-        row2=sorted((a for a in points if a[1]==yb),key=lambda a:(abs(a[0]-cx),a[0]))[:16]
-        if len(row1)!=16 or len(row2)!=16: continue
-        s=row1+row2
-        mx=sum(x for x,y,b in s)//32
-        my=(ya+yb)//2
-        score=(max(abs(x-mx)+abs(y-my) for x,y,b in s),sum(abs(x-mx)+abs(y-my) for x,y,b in s),abs(mx-49))
-        options.append((score,mx,my,s))
-assert options
-score,mx,my,selected=min(options,key=lambda a:a[0])
-print('physical hub',mx,my,'score',score,'legal EBR rows',dict(rows))
-if layout=='compact_rams':
-    for cell,bel in json.load(open('map.json')).items():
-        assert cell in names
-        ctx.bindBel(bel,ctx.cells[cell],STRENGTH_USER)
-elif layout=='compact_region':
-    ctx.createRectangularRegion('store',min(x for x,y,b in selected),min(y for x,y,b in selected),max(x for x,y,b in selected),max(y for x,y,b in selected))
-    for cell in design['ebr']: ctx.constrainCellToRegion(cell,'store')
-else: raise ValueError(layout)
-ctx.createRectangularRegion('gate',max(1,mx-5),my-4,mx+5,my+4)
-ctx.createRectangularRegion('source',max(1,mx-8),my-6,mx+8,my+6)
 
-fixed={}
-legal=set(ctx.getBels())
-for cell,slot in fixed.items():
-    bel=f'X{mx}/Y{my}/{slot}'
-    assert cell in names and bel in legal,(cell,bel)
+fixed=json.load(open('map.json'))
+regions=json.load(open('placement.json'))
+for cell,bel in fixed.items():
+    assert ctx.checkBelAvail(bel),(cell,bel)
     ctx.bindBel(bel,ctx.cells[cell],STRENGTH_USER)
 
-for cell in design['ce']:
-    assert cell in names,cell
-    ctx.constrainCellToRegion(cell,'gate')
-for cell in design['ff']:
-    assert cell in names,cell
-    ctx.constrainCellToRegion(cell,'source')
-
+# The physical center is defined by the two assigned EBR strips. Use the same
+# small region for the compare/CE controls and a wider one for their sources.
+xy=[tuple(map(int,re.match(r'X(\d+)/Y(\d+)/',fixed[c]).groups())) for c in regions['ebr']]
+mx=sum(x for x,_ in xy)//len(xy)
+my=(min(y for _,y in xy)+max(y for _,y in xy))//2
+for tag,dx,dy,cells in [('gate',5,4,regions['ce']),('source',8,6,regions['ff'])]:
+    ctx.createRectangularRegion(tag,max(1,mx-dx),my-dy,mx+dx,my+dy)
+    for name in cells:
+        ctx.constrainCellToRegion(name,tag)
