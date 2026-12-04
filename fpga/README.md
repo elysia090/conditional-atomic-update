@@ -13,7 +13,7 @@ same-address read suppression, including accepted zero debits.
 | Area | Start here |
 | --- | --- |
 | Core and producer | [Production RTL](rtl/conditional-update.sv) and [registered ingress](test/registered-ingress.sv). The producer's register is outside the core's two response clocks and is included in STA. |
-| Physical RAM and placement | [OUTREG packing](pack-oreg.py) moves exactly 64 read FFs into the EBR output registers. The [floorplan](floorplan.json) fixes the RAM and arithmetic cells. The [memory guide, appendix A.4](https://www.latticesemi.com/view_document?document_id=50466) does not specify READBEFOREWRITE at width 2. |
+| [ECP5 RAM and placement](ecp5/) | [OUTREG packing](ecp5/pack-oreg.py) moves exactly 64 read FFs into the EBR output registers. The [floorplan](ecp5/floorplan.json) fixes the RAM and arithmetic cells. The [memory guide, appendix A.4](https://www.latticesemi.com/view_document?document_id=50466) does not specify READBEFOREWRITE at width 2. |
 | Functional and physical checks | [Test benches](test/), [formal checks](formal/), and [what the checks establish](#what-the-checks-establish). |
 | Timing and area | [Post-route evidence](#post-route-evidence). |
 

@@ -22,11 +22,11 @@ for w in 64 9;do a=13; [ "$w" -eq 64 ] || a=4
  "$bin/vvp" "sim$w" >"test$w.log"; grep -E '^PASS |^Independent' "test$w.log"
 done
 "$bin/yosys" -Q -T -l synth.log -p 'read_verilog -DCA_INIT_MEM -sv stripe.sv ingress.sv; synth_ecp5 -top ca_stripe_ingress -json mapped.json' >/dev/null
-python3 -B "$src/pack-oreg.py"
+python3 -B "$src/ecp5/pack-oreg.py"
 "$bin/nextpnr-ecp5" --25k --package CABGA381 --speed 6 --freq 250 --out-of-context --json packed.json --pack-only --write unplaced.json >unplaced.log 2>&1
-python3 -B "$src/make-placement.py" unplaced.json placement.json
-cp "$src/floorplan.json" map.json
+python3 -B "$src/ecp5/make-placement.py" unplaced.json placement.json
+cp "$src/ecp5/floorplan.json" map.json
 for n in ${SEEDS:-1 2 3 4 5 6 7 8 9 10 11 12};do
- "$bin/nextpnr-ecp5" --25k --package CABGA381 --speed 6 --freq 250 --out-of-context --timing-allow-fail --seed "$n" --json packed.json --pre-place "$src/place.py" --report "seed$n.report.json" --write "seed$n.routed.json" >"seed$n.log" 2>&1
+ "$bin/nextpnr-ecp5" --25k --package CABGA381 --speed 6 --freq 250 --out-of-context --timing-allow-fail --seed "$n" --json packed.json --pre-place "$src/ecp5/place.py" --report "seed$n.report.json" --write "seed$n.routed.json" >"seed$n.log" 2>&1
  grep 'Max frequency' "seed$n.log"|tail -1
 done
